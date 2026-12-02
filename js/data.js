@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan'];
 
 // ---------- Master default (dari form resmi) ----------

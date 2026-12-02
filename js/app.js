@@ -43,7 +43,8 @@ function toast(msg, ms = 2200) {
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, ms);
 }
-function openModal(html, onMount) {
+function openModal(html, onMount, opts = {}) {
+  $('#modal .sheet').classList.toggle('wide', !!opts.wide);
   $('#modalBody').innerHTML = html;
   $('#modal').hidden = false;
   document.body.style.overflow = 'hidden';
@@ -647,6 +648,28 @@ function formCek(rec) {
   });
 }
 
+/** Tabel temuan dikelompokkan per pengecekan (putaran ditemukan). */
+function temuanTable(list, info, { check = false, done = false } = {}) {
+  const groups = {};
+  list.forEach(t => { (groups[t.putaranDitemukan] = groups[t.putaranDitemukan] || []).push(t); });
+  return Object.keys(groups).map(Number).sort((a, b) => a - b).map(ke => {
+    const p = info.put.find(x => x.ke === ke);
+    const rows = groups[ke];
+    return `<div class="tgroup">
+      <div class="tg-head"><b>Pengecekan ${ke}</b><span>${p ? fmtTgl(p.tanggal) + ' · ' : ''}${rows.length} sheet</span></div>
+      <table class="ttbl">
+        <thead><tr>${check ? '<th class="c-ck">OK</th>' : ''}<th class="c-no">No</th><th class="c-sh">Nama sheet</th><th>Masalah / yang perlu diperbaiki</th>${done ? '<th class="c-dn">Diperbaiki</th>' : ''}</tr></thead>
+        <tbody>${rows.map((t, i) => `<tr${check ? ` class="ckrow"` : ''}>
+          ${check ? `<td class="c-ck"><input type="checkbox" data-fixed="${t.id}" aria-label="${esc(t.sheet || 'sheet')} sudah diperbaiki"></td>` : ''}
+          <td class="c-no">${i + 1}</td>
+          <td class="c-sh">${esc(t.sheet || '(tanpa nama)')}</td>
+          <td>${esc(t.masalah || '—')}</td>
+          ${done ? `<td class="c-dn">Pengecekan ${t.putaranSelesai}</td>` : ''}
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+  }).join('');
+}
+
 function cekDetail(id) {
   const c = Store.get('cek', id);
   if (!c) return;
@@ -662,29 +685,29 @@ function cekDetail(id) {
     </div>
     ${c.catatan ? `<div class="card small" style="margin-bottom:12px">${esc(c.catatan)}</div>` : ''}
     <div class="row" style="margin-bottom:14px">
-      <button class="btn pri grow" id="bPut">${ICON.plus} ${info.put.length ? 'Cek perbaikan (putaran ' + (info.put.length + 1) + ')' : 'Catat pengecekan pertama'}</button>
+      <button class="btn pri grow" id="bPut">${ICON.plus} ${info.put.length ? 'Cek perbaikan (pengecekan ' + (info.put.length + 1) + ')' : 'Catat pengecekan pertama'}</button>
     </div>
 
+    <div class="cols2"><div>
     <div class="section-title">Sheet yang perlu diperbaiki</div>
-    <div class="card flush">${info.open.length ? info.open.map(t => `
-      <div class="temuan"><div class="grow"><div class="t">${esc(t.sheet || '(tanpa nama sheet)')}</div>${t.masalah ? `<div class="small muted">${esc(t.masalah)}</div>` : ''}<div class="tiny muted">Ditemukan putaran ${t.putaranDitemukan}</div></div></div>`).join('')
+    <div class="card flush">${info.open.length ? temuanTable(info.open, info)
       : `<div class="empty">${info.put.length ? 'Tidak ada temuan terbuka ✓' : 'Belum ada pengecekan'}</div>`}</div>
+    ${closed.length ? `<div class="section-title">Sudah diperbaiki</div><div class="card flush done-tbl">${temuanTable(closed, info, { done: true })}</div>` : ''}
+    </div><div>
 
     ${info.put.length ? `<div class="section-title">Riwayat pengecekan</div>
     <div class="timeline">${info.put.map(p => {
       const found = info.tem.filter(t => t.putaranDitemukan === p.ke);
       const fixed = info.tem.filter(t => t.putaranSelesai === p.ke);
       return `<div class="tl-item ${p.hasil === 'ok' ? 'ok' : ''}">
-        <div class="row spread"><div class="b">Putaran ${p.ke}</div><button class="btn sm ghost" data-delput="${p.id}">Hapus</button></div>
+        <div class="row spread"><div class="b">Pengecekan ${p.ke}</div><button class="btn sm ghost" data-delput="${p.id}">Hapus</button></div>
         <div class="small muted">${fmtTgl(p.tanggal)}${p.durasi ? ' · ' + fmtMenit(p.durasi) : ''}</div>
         <div class="small" style="margin-top:4px">${p.hasil === 'ok' ? '✅ Data OK' : '🔧 Perlu perbaikan'}${fixed.length ? ` · ${fixed.length} perbaikan diterima` : ''}${found.length ? ` · ${found.length} temuan baru` : ''}</div>
         ${found.length ? `<div class="tiny muted">Temuan: ${found.map(t => esc(t.sheet)).join(', ')}</div>` : ''}
         ${p.catatan ? `<div class="tiny muted">${esc(p.catatan)}</div>` : ''}
       </div>`;
     }).join('')}</div>` : ''}
-
-    ${closed.length ? `<div class="section-title">Sudah diperbaiki</div><div class="card flush">${closed.map(t => `
-      <div class="temuan closed"><div class="grow"><div class="t">${esc(t.sheet)}</div>${t.masalah ? `<div class="small muted">${esc(t.masalah)}</div>` : ''}<div class="tiny muted">Putaran ${t.putaranDitemukan} → OK di putaran ${t.putaranSelesai}</div></div></div>`).join('')}</div>` : ''}
+    </div></div>
 
     <div class="sheet-foot">
       <button class="btn" id="bEdit">Ubah</button>
@@ -698,8 +721,8 @@ function cekDetail(id) {
     $$('[data-delput]', root).forEach(b => b.onclick = async () => {
       const p = Store.get('putaran', b.dataset.delput);
       const isLast = p.ke === info.put.length;
-      if (!isLast) return toast('Hanya putaran terakhir yang bisa dihapus');
-      if (!confirm(`Hapus putaran ${p.ke}? Temuan baru di putaran ini ikut terhapus, perbaikan yang diterima dibuka lagi. Log harian terkait tidak ikut terhapus.`)) return;
+      if (!isLast) return toast('Hanya pengecekan terakhir yang bisa dihapus');
+      if (!confirm(`Hapus pengecekan ${p.ke}? Temuan baru di pengecekan ini ikut terhapus, perbaikan yang diterima dibuka lagi. Log harian terkait tidak ikut terhapus.`)) return;
       for (const t of info.tem) {
         if (t.putaranDitemukan === p.ke) await Store.del('temuan', t.id);
         else if (t.putaranSelesai === p.ke) await Store.put('temuan', { ...t, status: 'open', putaranSelesai: null });
@@ -708,7 +731,7 @@ function cekDetail(id) {
       if (c.status === 'fix') await Store.put('cek', { ...c, status: 'proses', fixAt: '' });
       render(); cekDetail(c.id);
     });
-  });
+  }, { wide: true });
 }
 
 function formPutaran(cekId) {
@@ -724,8 +747,9 @@ function formPutaran(cekId) {
   let uraianManual = false;
 
   openModal(`
-    ${sheetHead(`Pengecekan putaran ${ke}`, `${c.unit} · data ${c.periode ? fmtBulan(c.periode) : ''}`)}
+    ${sheetHead(`Pengecekan ${ke}`, `${c.unit} · data ${c.periode ? fmtBulan(c.periode) : ''}`)}
     <form id="fPut" autocomplete="off">
+      <div class="cols2"><div>
       <div class="grid3">
         <label class="field"><span>Tanggal</span><input type="date" class="input" name="tanggal" value="${d}" required></label>
         <label class="field"><span>Mulai</span><input type="time" class="input" name="mulai" value="${mulai}"></label>
@@ -733,15 +757,16 @@ function formPutaran(cekId) {
       </div>
       <label class="field"><span>Durasi (menit)</span><input type="number" class="input" name="durasi" min="1" value="${toMin(selesai) - toMin(mulai)}">${JAM_HINT}</label>
 
-      ${info.open.length ? `<div class="section-title" style="margin-top:4px">Cek perbaikan sebelumnya</div>
-      <div class="card" style="padding:4px 12px">${info.open.map(t => `
-        <label class="check"><input type="checkbox" data-fixed="${t.id}"><span><b>${esc(t.sheet || '(tanpa nama)')}</b>${t.masalah ? `<br><span class="small muted">${esc(t.masalah)}</span>` : ''}<br><span class="tiny muted">Centang jika sudah diperbaiki & OK</span></span></label>`).join('')}
-      </div>` : ''}
+      ${info.open.length ? `<div class="section-title" style="margin-top:4px">Cek perbaikan sebelumnya <span class="tiny muted" style="font-weight:500">· centang yang sudah OK</span></div>
+      <div class="card flush">${temuanTable(info.open, info, { check: true })}
+        <div class="row" style="padding:8px 14px;border-top:1px solid #2b262233"><button type="button" class="btn sm ghost" id="bAllOk">${ICON.check} Centang semua</button></div></div>` : ''}
 
-      <div class="section-title">${ke === 1 ? 'Sheet yang perlu diperbaiki' : 'Temuan baru (jika ada)'}</div>
+      <div class="section-title">${ke === 1 ? 'Sheet yang perlu diperbaiki' : `Temuan baru di pengecekan ${ke} (jika ada)`}</div>
+      <div class="trow thead"><span>No</span><span>Nama sheet</span><span>Masalah / yang perlu diperbaiki</span><span></span></div>
       <div id="newRows"></div>
       <button type="button" class="btn sm" id="bAddRow">${ICON.plus} Tambah sheet</button>
       <div class="hint">Kosongkan jika semua data sudah sesuai.</div>
+      </div><div>
 
       <label class="field" style="margin-top:12px"><span>Catatan (opsional)</span><input class="input" name="catatan"></label>
       <label class="check" id="fixWrap"><input type="checkbox" name="fix"><span><b>Data unit sudah FIX</b><br><span class="small muted">Tidak ada lagi yang perlu diperbaiki</span></span></label>
@@ -751,22 +776,26 @@ function formPutaran(cekId) {
         <div id="logOpts">
           <label class="field"><span>Kegiatan utama</span><select class="input" name="kategoriId">${katOptions(k08)}</select></label>
           <label class="field"><span>Rencana aksi</span><select class="input" name="raId">${raOptions(raDef)}</select></label>
-          <label class="field" style="margin-bottom:0"><span>Rincian kegiatan (otomatis, bisa diubah)</span><textarea class="input" name="uraian" rows="3"></textarea></label>
+          <label class="field" style="margin-bottom:0"><span>Rincian kegiatan (otomatis, bisa diubah)</span><textarea class="input" name="uraian" rows="4"></textarea></label>
         </div>
       </div>
-      <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Simpan putaran ${ke}</button></div>
+      </div></div>
+      <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Simpan pengecekan ${ke}</button></div>
     </form>`, root => {
     const f = $('#fPut', root);
     const rowsEl = $('#newRows', root);
     const addRow = (sheet = '', masalah = '') => {
       const div = document.createElement('div');
       div.className = 'trow';
-      div.innerHTML = `<input class="input" placeholder="Nama sheet" data-k="sheet" value="${esc(sheet)}"><input class="input" placeholder="Masalah / yang perlu diperbaiki" data-k="masalah" value="${esc(masalah)}"><button type="button" class="btn sm ghost" aria-label="Hapus">${ICON.x}</button>`;
-      $('button', div).onclick = () => { div.remove(); refresh(); };
+      div.innerHTML = `<span class="tno"></span><input class="input" placeholder="Nama sheet" data-k="sheet" value="${esc(sheet)}"><input class="input" placeholder="Masalah / yang perlu diperbaiki" data-k="masalah" value="${esc(masalah)}"><button type="button" class="btn sm ghost" aria-label="Hapus baris">${ICON.x}</button>`;
+      $('button', div).onclick = () => { div.remove(); renum(); refresh(); };
       $$('input', div).forEach(i => i.oninput = refresh);
+      $('[data-k=masalah]', div).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); refresh(); } };
       rowsEl.appendChild(div);
+      renum();
       $('input', div).focus();
     };
+    const renum = () => $$('.trow .tno', rowsEl).forEach((el, i) => { el.textContent = i + 1; });
     const state = () => {
       const fixedIds = $$('[data-fixed]', root).filter(i => i.checked).map(i => i.dataset.fixed);
       const baru = $$('.trow', rowsEl).map(r => ({ sheet: $('[data-k=sheet]', r).value.trim(), masalah: $('[data-k=masalah]', r).value.trim() })).filter(x => x.sheet || x.masalah);
@@ -775,7 +804,7 @@ function formPutaran(cekId) {
     };
     const genUraian = s => {
       const subj = `data ${c.indikator ? c.indikator + ' ' : ''}unit ${c.unit} periode ${c.periode ? fmtBulan(c.periode) : ''}`.replace(/\s+/g, ' ').trim();
-      let t = ke === 1 ? `Melakukan pengecekan ${subj}` : `Melakukan pengecekan perbaikan ${subj} (putaran ke-${ke})`;
+      let t = ke === 1 ? `Melakukan pengecekan ${subj}` : `Melakukan pengecekan perbaikan ${subj} (pengecekan ke-${ke})`;
       const parts = [];
       if (ke > 1 && s.fixedIds.length) parts.push(`${s.fixedIds.length} perbaikan sudah sesuai`);
       if (s.baru.length) parts.push(`${s.baru.length} sheet perlu perbaikan (${s.baru.map(b => b.sheet || b.masalah).join(', ')})`);
@@ -794,7 +823,15 @@ function formPutaran(cekId) {
     };
     f.fix.onchange = () => { f.fix.dataset.touched = 1; };
     f.uraian.oninput = () => { uraianManual = true; };
-    $$('[data-fixed]', root).forEach(i => i.onchange = refresh);
+    $$('[data-fixed]', root).forEach(i => i.onchange = () => { i.closest('tr').classList.toggle('on', i.checked); refresh(); });
+    $$('tr.ckrow', root).forEach(tr => tr.onclick = e => {
+      if (e.target.matches('input')) return;
+      const cb = $('input', tr); cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
+    });
+    if ($('#bAllOk', root)) $('#bAllOk', root).onclick = () => {
+      const all = $$('[data-fixed]', root); const on = !all.every(i => i.checked);
+      all.forEach(i => { i.checked = on; i.dispatchEvent(new Event('change')); });
+    };
     $('#bAddRow', root).onclick = () => { addRow(); refresh(); };
     bindJamDurasi(root, f);
     f.toLog.onchange = () => { $('#logOpts', root).style.display = f.toLog.checked ? '' : 'none'; };
@@ -825,10 +862,10 @@ function formPutaran(cekId) {
       const fix = hasil === 'ok' && f.fix.checked;
       await Store.put('cek', { ...Store.get('cek', c.id), status: fix ? 'fix' : 'proses', fixAt: fix ? f.tanggal.value : '' });
       closeModal();
-      toast(fix ? 'Tersimpan · data unit FIX ✅' : 'Putaran pengecekan tersimpan');
+      toast(fix ? 'Tersimpan · data unit FIX ✅' : 'Pengecekan tersimpan');
       render(); cekDetail(c.id);
     };
-  });
+  }, { wide: true });
 }
 
 // =====================================================================
