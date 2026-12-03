@@ -4,8 +4,8 @@
  */
 'use strict';
 
-const APP_VERSION = '1.6.0';
-const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan'];
+const APP_VERSION = '1.7.0';
+const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan', 'pelaporan', 'lapor'];
 
 // ---------- Master default (dari form resmi) ----------
 const DEFAULT_RA = [
@@ -47,6 +47,17 @@ const DEFAULT_KATEGORI = [
   ['k16', 'Melaksanakan tugas administrasi lainnya', 15, 0.5, 'ra08'],
   ['k17', 'Kegiatan Mutu (Djakcha 2026, HKN & HUT Djamil)', 30, 1, 'ra15'],
   ['k18', 'Melaksanakan tugas/kegiatan tambahan', 15, 0.5, 'ra15'],
+];
+
+// [id, nama, link, label link, frekuensi, tgl mulai (0 = tidak ada), tgl batas]
+const DEFAULT_PELAPORAN = [
+  ['p01', 'INM', 'https://mutufasyankes.kemkes.go.id/simar/admin', 'SIMAR Kemenkes', 'bulanan', 0, 10],
+  ['p02', 'HAIs', 'https://mutufasyankes.kemkes.go.id/simar/admin', 'SIMAR Kemenkes', 'bulanan', 0, 10],
+  ['p03', 'IKT Dirut', '', 'Capaian IKT Tahun 2026.xlsx', 'bulanan', 0, 10],
+  ['p04', 'MKKO-SAK', '', '13. Data Dukung SAK 2026', 'bulanan', 10, 15],
+  ['p05', 'Inisiatif 2', '', 'KPI Transformasi - RS KEMENKES 2026', 'bulanan', 0, 10],
+  ['p06', 'Inisiatif 5', '', 'KPI Transformasi - RS KEMENKES 2026', 'bulanan', 0, 10],
+  ['p07', 'Perjanjian Kinerja', '', 'Capaian PK SKP Tahun 2026.xlsx', 'triwulan', 0, 10],
 ];
 
 function defaultMaster() {
@@ -91,7 +102,7 @@ const IDB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const req = indexedDB.open('catatan-kerja', 2);
+      const req = indexedDB.open('catatan-kerja', 3);
       req.onupgradeneeded = () => {
         const db = req.result;
         TABLES.forEach(t => { if (!db.objectStoreNames.contains(t)) db.createObjectStore(t, { keyPath: 'id' }); });
@@ -137,6 +148,16 @@ const Store = {
       console.warn('IndexedDB tidak tersedia, data hanya di memori', e);
       this.memoryOnly = true;
     }
+    // daftar pelaporan bawaan (sekali saja; id tetap agar tidak dobel antar perangkat)
+    const seeded = this.memoryOnly ? false : await IDB.getMeta('seedPelaporan').catch(() => false);
+    if (!seeded && !this.all('pelaporan').length) {
+      for (const [id, nama, link, linkLabel, frek, tglMulai, tglBatas] of DEFAULT_PELAPORAN) {
+        if (this.data.pelaporan.has(id)) continue;
+        const r = { id, no: Number(id.slice(1)), nama, link, linkLabel, frek, tglMulai, tglBatas, aktif: true, createdAt: 1, updatedAt: 1, _dirty: 1 };
+        this.data.pelaporan.set(id, r); this._persist('pelaporan', r);
+      }
+    }
+    if (!seeded) await this.setMeta('seedPelaporan', true);
     if (!this.data.master.has('master')) {
       const m = defaultMaster();
       this.data.master.set('master', m);
@@ -302,6 +323,13 @@ function buildMatrix(ym) {
   const dayTotals = days.map((_, i) => Math.round(rows.reduce((a, r) => a + (r.vals[i] || 0), 0) * 100) / 100);
   days.forEach((dd, i) => { dd.hasData = rows.some(r => r.vals[i]); });
   return { ym, Y, M, days, rows, dayTotals, total: Math.round(dayTotals.reduce((a, b) => a + b, 0) * 100) / 100, logs };
+}
+/** Kegiatan yang dianggap rapat: nama mengandung rapat/briefing/diskusi. */
+function rapatKatIds() { return Store.master.kategori.filter(k => /rapat|briefing|diskusi/i.test(k.nama)).map(k => k.id); }
+function rapatList(ym) {
+  const ids = rapatKatIds();
+  return Store.all('log').filter(l => ids.includes(l.kategoriId) && l.tanggal && l.tanggal.startsWith(ym + '-'))
+    .sort((a, b) => a.tanggal.localeCompare(b.tanggal) || (a.mulai || '').localeCompare(b.mulai || ''));
 }
 /** Rincian E-Office satu tanggal: tiap rencana aksi → daftar rincian kegiatan. */
 function eofficeHari(date) {

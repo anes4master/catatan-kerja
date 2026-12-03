@@ -87,6 +87,7 @@ const ROUTES = {
   beranda: { title: 'Catatan Kerja', fn: viewBeranda },
   log: { title: 'Log Harian', fn: viewLog },
   cek: { title: 'Pengecekan Data', fn: viewCek },
+  pelaporan: { title: 'Pelaporan', fn: viewPelaporan },
   todo: { title: 'Deadline & To-Do', fn: viewTodo },
   catatan: { title: 'Catatan Lepas', fn: viewCatatan },
   laporan: { title: 'Laporan', fn: viewLaporan },
@@ -309,6 +310,10 @@ function viewBeranda(v) {
   const todos = Store.all('todo').filter(x => !x.selesai);
   const telat = todos.filter(x => x.deadline && x.deadline < t).length;
   const fokus = todos.filter(x => x.deadline && x.deadline <= addDays(t, 3)).sort(sortTodo);
+  const lapB = laporBerjalan();
+  const lapFokus = lapB.filter(x => x.state !== 'soon' && x.j.batas <= addDays(t, 3));
+  const dlItems = [...fokus.map(x => ({ d: x.deadline, h: notifTodo(x) })), ...lapFokus.map(x => ({ d: x.j.batas, h: laporCard(x) }))]
+    .sort((a, b) => a.d.localeCompare(b.d));
   const temuanOpen = Store.all('temuan').filter(x => x.status !== 'closed');
   const cekAktif = Store.all('cek').filter(c => c.status !== 'fix')
     .map(c => ({ c, open: temuanOpen.filter(x => x.cekId === c.id).length, ke: Store.all('putaran').filter(p => p.cekId === c.id).length }))
@@ -323,6 +328,7 @@ function viewBeranda(v) {
       <div class="avatar av-3">!</div><div class="grow"><div class="t">Data baru tersimpan di perangkat ini</div><div class="small muted">Hubungkan ke Google Sheets agar aman & bisa dibuka di HP dan laptop.</div></div><span class="when">${ICON.right}</span></a>` : ''}
     <div class="tiles">
       <a class="tile t-coral" href="#todo"><div><div class="n">${todos.length}</div><div class="l">to-do aktif${telat ? ` · ${telat} telat` : ''}</div></div>${ICON.right}</a>
+      <a class="tile t-purple" href="#pelaporan"><div><div class="n">${lapB.length}</div><div class="l">pelaporan belum</div></div>${ICON.right}</a>
       <a class="tile t-teal" href="#cek"><div><div class="n">${cekAktif.length}</div><div class="l">unit belum fix</div></div>${ICON.right}</a>
     </div>
     <button class="btn cta" id="bAddLog">${ICON.plus} Catat kegiatan</button>
@@ -333,7 +339,7 @@ function viewBeranda(v) {
       </div>
       <div>
         <div class="section-title">Deadline terdekat <a class="small" href="#todo" style="margin-left:auto;font-weight:500">Semua</a></div>
-        <div id="homeTodo">${fokus.length ? fokus.slice(0, 6).map(notifTodo).join('') : `<div class="card">${emptyState('sun', 'Aman terkendali', 'Tidak ada deadline 3 hari ke depan.')}</div>`}</div>
+        <div id="homeTodo">${dlItems.length ? dlItems.slice(0, 8).map(x => x.h).join('') : `<div class="card">${emptyState('sun', 'Aman terkendali', 'Tidak ada deadline 3 hari ke depan.')}</div>`}</div>
         <div class="section-title">Cek data berjalan <a class="small" href="#cek" style="margin-left:auto;font-weight:500">Semua</a></div>
         <div>${cekAktif.length ? cekAktif.slice(0, 5).map(notifCek).join('') : `<div class="card">${emptyState('paper', 'Semua data unit fix', 'Tidak ada pengecekan yang berjalan.')}</div>`}</div>
       </div>
@@ -351,6 +357,7 @@ function viewBeranda(v) {
   bindCal();
   bindTodoList(v);
   bindCekList(v);
+  bindLapor(v, thisMonth());
 }
 
 // =====================================================================
@@ -494,10 +501,12 @@ function formLog(rec, presetDate) {
       <label class="field"><span>Kegiatan utama (untuk poin)</span><select class="input" name="kategoriId" required>${katOptions(r.kategoriId)}</select></label>
       <label class="field"><span>Rencana aksi (E-Office)</span><select class="input" name="raId">${raOptions(r.raId)}</select>
         <div class="hint">Otomatis terisi sesuai kegiatan utama, boleh diganti.</div></label>
-      <label class="field"><span>Unit (opsional)</span><input class="input" name="unit" list="dlUnit" value="${esc(r.unit || '')}" placeholder="mis. Instalasi Rawat Inap">
+      <label class="field"><span id="lblUnit">Unit (opsional)</span><input class="input" name="unit" list="dlUnit" value="${esc(r.unit || '')}" placeholder="mis. Instalasi Rawat Inap">
         <datalist id="dlUnit">${units.map(u => `<option value="${esc(u)}">`).join('')}</datalist></label>
-      <label class="field"><span>Rincian kegiatan harian</span><textarea class="input" name="uraian" rows="3" placeholder="Tulis seperti yang akan diisi di E-Office">${esc(r.uraian || '')}</textarea>
+      <label class="field"><span id="lblUraian">Rincian kegiatan harian</span><textarea class="input" name="uraian" rows="3" placeholder="Tulis seperti yang akan diisi di E-Office">${esc(r.uraian || '')}</textarea>
         <div class="sug" id="sug"></div></label>
+      <label class="field" id="rapatBox" hidden><span>Notulen / hasil rapat (opsional)</span><textarea class="input" name="notulen" rows="4" placeholder="Poin penting, keputusan, tindak lanjut…">${esc(r.notulen || '')}</textarea>
+        <div class="hint">Masuk ke daftar rapat di menu Laporan.</div></label>
       <div class="sheet-foot">
         ${isNew ? '' : `<button type="button" class="btn bad" id="bDel">Hapus</button><button type="button" class="btn" id="bDup">Duplikat</button>`}
         <span class="grow"></span>
@@ -510,6 +519,13 @@ function formLog(rec, presetDate) {
       const k = katById(f.kategoriId.value);
       const m = Number(f.durasi.value) || 0;
       $('#poinInfo', root).textContent = k ? `Standar: ${k.menit} menit = ${fmtNum(k.poin)} poin → durasi ini ≈ ${fmtNum(rawPoin(m, k))} poin` : '';
+    };
+    const rapatUi = () => {
+      const isR = rapatKatIds().includes(f.kategoriId.value);
+      $('#rapatBox', root).hidden = !isR;
+      $('#lblUnit', root).textContent = isR ? 'Tempat / penyelenggara rapat (opsional)' : 'Unit (opsional)';
+      $('#lblUraian', root).textContent = isR ? 'Topik / agenda rapat' : 'Rincian kegiatan harian';
+      f.unit.placeholder = isR ? 'mis. Ruang Rapat Komite Mutu' : 'mis. Instalasi Rawat Inap';
     };
     const sug = () => {
       const kid = f.kategoriId.value;
@@ -524,9 +540,9 @@ function formLog(rec, presetDate) {
     f.kategoriId.onchange = () => {
       const k = katById(f.kategoriId.value);
       if (k && k.ra) f.raId.value = k.ra;
-      upd(); sug();
+      upd(); sug(); rapatUi();
     };
-    upd(); sug();
+    upd(); sug(); rapatUi();
     f.onsubmit = async e => {
       e.preventDefault();
       const dur = Math.round(Number(f.durasi.value));
@@ -535,6 +551,7 @@ function formLog(rec, presetDate) {
       const out = {
         ...r, tanggal: f.tanggal.value, mulai: f.mulai.value, selesai: f.selesai.value, durasi: dur,
         kategoriId: f.kategoriId.value, raId: f.raId.value, unit: f.unit.value.trim(), uraian: f.uraian.value.trim(),
+        notulen: rapatKatIds().includes(f.kategoriId.value) ? f.notulen.value.trim() : (r.notulen || ''),
       };
       await Store.put('log', out);
       closeModal(); toast('Kegiatan tersimpan');
@@ -649,25 +666,38 @@ function formCek(rec) {
 }
 
 /** Tabel temuan dikelompokkan per pengecekan (putaran ditemukan). */
-function temuanTable(list, info, { check = false, done = false } = {}) {
+function temuanTable(list, info, { check = false, done = false, copy = false } = {}) {
   const groups = {};
   list.forEach(t => { (groups[t.putaranDitemukan] = groups[t.putaranDitemukan] || []).push(t); });
   return Object.keys(groups).map(Number).sort((a, b) => a - b).map(ke => {
     const p = info.put.find(x => x.ke === ke);
     const rows = groups[ke];
     return `<div class="tgroup">
-      <div class="tg-head"><b>Pengecekan ${ke}</b><span>${p ? fmtTgl(p.tanggal) + ' · ' : ''}${rows.length} sheet</span></div>
+      <div class="tg-head"><b>Pengecekan ${ke}</b><span>${p ? fmtTgl(p.tanggal) + ' · ' : ''}${rows.length} sheet</span>${copy ? `<button type="button" class="btn sm" data-copyg="${ke}">${ICON.copy} Salin</button>` : ''}</div>
       <table class="ttbl">
-        <thead><tr>${check ? '<th class="c-ck">OK</th>' : ''}<th class="c-no">No</th><th class="c-sh">Nama sheet</th><th>Masalah / yang perlu diperbaiki</th>${done ? '<th class="c-dn">Diperbaiki</th>' : ''}</tr></thead>
+        <thead><tr>${check ? '<th class="c-ck">OK</th>' : ''}<th class="c-no">No</th><th class="c-sh">Nama sheet</th><th>Masalah / yang perlu diperbaiki</th>${done ? '<th class="c-dn">Diperbaiki</th>' : ''}${check ? '<th class="c-ac"></th>' : ''}</tr></thead>
         <tbody>${rows.map((t, i) => `<tr${check ? ` class="ckrow"` : ''}>
           ${check ? `<td class="c-ck"><input type="checkbox" data-fixed="${t.id}" aria-label="${esc(t.sheet || 'sheet')} sudah diperbaiki"></td>` : ''}
           <td class="c-no">${i + 1}</td>
           <td class="c-sh">${esc(t.sheet || '(tanpa nama)')}</td>
           <td>${esc(t.masalah || '—')}</td>
           ${done ? `<td class="c-dn">Pengecekan ${t.putaranSelesai}</td>` : ''}
+          ${check ? `<td class="c-ac"><button type="button" class="btn sm ghost" data-other="${t.id}" title="Masalah lama sudah OK, tapi ada masalah baru di sheet ini">↻ Masalah lain</button></td>` : ''}
         </tr>`).join('')}</tbody>
       </table></div>`;
   }).join('');
+}
+
+/** Teks daftar perbaikan untuk dikirim lewat chat (format WhatsApp). */
+function temuanTeks(c, info, list) {
+  const groups = {};
+  list.forEach(t => { (groups[t.putaranDitemukan] = groups[t.putaranDitemukan] || []).push(t); });
+  const parts = Object.keys(groups).map(Number).sort((a, b) => a - b).map(ke => {
+    const p = info.put.find(x => x.ke === ke);
+    return `*Pengecekan ${ke}*${p ? ` (${fmtTgl(p.tanggal)})` : ''}\n` +
+      groups[ke].map((t, i) => `${i + 1}. ${t.sheet || '(tanpa nama)'}${t.masalah ? ': ' + t.masalah : ''}`).join('\n');
+  });
+  return `*${c.unit}${c.periode ? ' — Data ' + fmtBulan(c.periode) : ''}${c.indikator ? ' (' + c.indikator + ')' : ''}*\nSheet yang perlu diperbaiki:\n\n${parts.join('\n\n')}\n\nMohon dibantu perbaikannya. Terima kasih.`;
 }
 
 function cekDetail(id) {
@@ -689,8 +719,8 @@ function cekDetail(id) {
     </div>
 
     <div class="cols2"><div>
-    <div class="section-title">Sheet yang perlu diperbaiki</div>
-    <div class="card flush">${info.open.length ? temuanTable(info.open, info)
+    <div class="section-title">Sheet yang perlu diperbaiki${info.open.length ? `<button class="btn sm" id="bCopyAll" style="margin-left:auto">${ICON.copy} Salin daftar</button>` : ''}</div>
+    <div class="card flush">${info.open.length ? temuanTable(info.open, info, { copy: Object.keys(info.open.reduce((a, t) => (a[t.putaranDitemukan] = 1, a), {})).length > 1 })
       : `<div class="empty">${info.put.length ? 'Tidak ada temuan terbuka ✓' : 'Belum ada pengecekan'}</div>`}</div>
     ${closed.length ? `<div class="section-title">Sudah diperbaiki</div><div class="card flush done-tbl">${temuanTable(closed, info, { done: true })}</div>` : ''}
     </div><div>
@@ -716,6 +746,8 @@ function cekDetail(id) {
     </div>`, root => {
     $('#bPut', root).onclick = () => { closeModal(); formPutaran(c.id); };
     $('#bEdit', root).onclick = () => { closeModal(); formCek(c); };
+    if ($('#bCopyAll', root)) $('#bCopyAll', root).onclick = () => copyText(temuanTeks(c, info, info.open));
+    $$('[data-copyg]', root).forEach(b => b.onclick = () => copyText(temuanTeks(c, info, info.open.filter(t => t.putaranDitemukan === Number(b.dataset.copyg)))));
     if ($('#bFix', root)) $('#bFix', root).onclick = async () => { await Store.put('cek', { ...c, status: 'fix', fixAt: today() }); toast('Data unit ditandai FIX'); render(); cekDetail(c.id); };
     if ($('#bReopen', root)) $('#bReopen', root).onclick = async () => { await Store.put('cek', { ...c, status: 'proses', fixAt: '' }); render(); cekDetail(c.id); };
     $$('[data-delput]', root).forEach(b => b.onclick = async () => {
@@ -784,7 +816,7 @@ function formPutaran(cekId) {
     </form>`, root => {
     const f = $('#fPut', root);
     const rowsEl = $('#newRows', root);
-    const addRow = (sheet = '', masalah = '') => {
+    const addRow = (sheet = '', masalah = '', focusMasalah = false) => {
       const div = document.createElement('div');
       div.className = 'trow';
       div.innerHTML = `<span class="tno"></span><input class="input" placeholder="Nama sheet" data-k="sheet" value="${esc(sheet)}"><input class="input" placeholder="Masalah / yang perlu diperbaiki" data-k="masalah" value="${esc(masalah)}"><button type="button" class="btn sm ghost" aria-label="Hapus baris">${ICON.x}</button>`;
@@ -793,7 +825,7 @@ function formPutaran(cekId) {
       $('[data-k=masalah]', div).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); refresh(); } };
       rowsEl.appendChild(div);
       renum();
-      $('input', div).focus();
+      (focusMasalah ? $('[data-k=masalah]', div) : $('input', div)).focus();
     };
     const renum = () => $$('.trow .tno', rowsEl).forEach((el, i) => { el.textContent = i + 1; });
     const state = () => {
@@ -824,8 +856,15 @@ function formPutaran(cekId) {
     f.fix.onchange = () => { f.fix.dataset.touched = 1; };
     f.uraian.oninput = () => { uraianManual = true; };
     $$('[data-fixed]', root).forEach(i => i.onchange = () => { i.closest('tr').classList.toggle('on', i.checked); refresh(); });
+    $$('[data-other]', root).forEach(b => b.onclick = () => {
+      const t = Store.get('temuan', b.dataset.other);
+      const cb = $(`[data-fixed="${t.id}"]`, root);
+      if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+      addRow(t.sheet || '', '', true); refresh();
+      toast('Masalah lama ditandai OK. Tulis masalah barunya di bawah.', 3000);
+    });
     $$('tr.ckrow', root).forEach(tr => tr.onclick = e => {
-      if (e.target.matches('input')) return;
+      if (e.target.closest('input, button')) return;
       const cb = $('input', tr); cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
     });
     if ($('#bAllOk', root)) $('#bAllOk', root).onclick = () => {
@@ -926,7 +965,6 @@ function viewTodo(v) {
   v.innerHTML = `
     <div class="chips">${[['aktif', `Aktif (${nAktif})`], ['selesai', 'Selesai'], ['semua', 'Semua']].map(([k, l]) => `<button class="chip ${UI.todoFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
     ${html || `<div class="card" style="margin-top:12px">${UI.todoFilter === 'aktif' ? emptyState('sun', 'Tidak ada to-do aktif', 'Tambahkan dengan tombol +') : emptyState('paper', 'Kosong')}</div>`}
-    <div class="hint" style="margin-top:14px">📧 Pengingat pagi dikirim ke email oleh Google Apps Script (lihat panduan).</div>
     <button class="fab" id="fabTodo" aria-label="Tambah to-do">${ICON.plus}</button>`;
   $$('[data-f]', v).forEach(b => b.onclick = () => { UI.todoFilter = b.dataset.f; render(); });
   $('#fabTodo').onclick = () => formTodo(null);
@@ -968,6 +1006,212 @@ function formTodo(rec, presetDeadline) {
     };
     if (!isNew) $('#bDel', root).onclick = async () => { if (!confirm('Hapus to-do ini?')) return; await Store.del('todo', r.id); closeModal(); render(); };
   });
+}
+
+// =====================================================================
+// PELAPORAN
+// =====================================================================
+UI.lapVM = thisMonth();
+const ROMAWI = ['I', 'II', 'III', 'IV'];
+function shiftYm(ym, n) { const [y, m] = ym.split('-').map(Number); return ymd(new Date(y, m - 1 + n, 1)).slice(0, 7); }
+function pelaporanList(all = false) { return Store.all('pelaporan').filter(p => all || p.aktif !== false).sort((a, b) => (a.no || 99) - (b.no || 99)); }
+/** Jadwal pelaporan di bulan pelaporan vm ('YYYY-MM'). null bila tidak ada kewajiban bulan itu. */
+function jadwalLapor(p, vm) {
+  const [Y, M] = vm.split('-').map(Number);
+  const nDays = new Date(Y, M, 0).getDate();
+  const day = n => `${vm}-${pad(Math.min(Math.max(1, Number(n) || 1), nDays))}`;
+  const batas = day(p.tglBatas || 10);
+  const mulai = Number(p.tglMulai) > 0 ? day(p.tglMulai) : '';
+  if (p.frek === 'triwulan') {
+    if (![1, 4, 7, 10].includes(M)) return null;
+    const q = M === 1 ? 4 : (M - 1) / 3, y = M === 1 ? Y - 1 : Y;
+    return { periode: `${y}-Q${q}`, label: `Triwulan ${ROMAWI[q - 1]} ${y}`, batas, mulai };
+  }
+  const pym = shiftYm(vm, -1);
+  return { periode: pym, label: `Data ${fmtBulan(pym)}`, batas, mulai };
+}
+function nextJadwal(p, vm) { for (let i = 1; i <= 12; i++) { const m = shiftYm(vm, i); const j = jadwalLapor(p, m); if (j) return j; } return null; }
+function statusLapor(p, vm) {
+  const j = jadwalLapor(p, vm);
+  if (!j) return null;
+  const id = `${p.id}_${j.periode}`;
+  const rec = Store.get('lapor', id);
+  const t = today();
+  let state, text;
+  if (rec) { state = 'done'; text = `✓ Dilapor ${fmtTglPendek(rec.tanggal)}`; }
+  else if (j.mulai && t < j.mulai) { state = 'soon'; text = `Dibuka ${fmtTglPendek(j.mulai)}`; }
+  else {
+    const n = diffDays(j.batas, t);
+    state = n < 0 ? 'late' : n === 0 ? 'today' : 'open';
+    text = n < 0 ? `Terlambat ${-n} hari` : n === 0 ? 'Batas hari ini' : `${n} hari lagi`;
+  }
+  return { p, j, id, rec, state, text };
+}
+function linkLabel(p) {
+  if (p.linkLabel) return p.linkLabel;
+  try { return new URL(p.link).hostname; } catch { return 'Buka link'; }
+}
+function laporCard(x) {
+  const d = parseYmd(x.j.batas);
+  const dc = x.state === 'done' ? 2 : x.state === 'late' || x.state === 'today' ? 0 : 1;
+  const badge = { done: 'ok', late: 'bad', today: 'warn', open: '', soon: 'pri' }[x.state];
+  const bub = x.state === 'late' ? '<span class="bubble salmon">TELAT!</span>' : x.state === 'today' ? '<span class="bubble">HARI INI!</span>' : '';
+  return `<div class="notif lcard ${x.state}" data-lap="${x.p.id}">${bub}
+    <div class="dchip dc-${dc}"><span class="m">${BULAN[d.getMonth()].slice(0, 3)}</span><span class="d">${x.j.mulai ? `${parseYmd(x.j.mulai).getDate()}–${d.getDate()}` : d.getDate()}</span><span class="w">batas</span></div>
+    <div class="grow">
+      <div class="t">${x.p.no ? x.p.no + '. ' : ''}${esc(x.p.nama)}</div>
+      <div class="small muted">${esc(x.j.label)}</div>
+      <div class="row wrap" style="gap:6px;margin-top:5px">
+        <span class="badge ${badge}">${x.text}</span>
+        ${x.p.link ? `<a class="badge linkb" href="${esc(x.p.link)}" target="_blank" rel="noopener" data-stop>↗ ${esc(linkLabel(x.p))}</a>` : `<span class="badge muted-b" title="Isi link di Kelola daftar">${x.p.linkLabel ? '📄 ' + esc(x.p.linkLabel) : 'Belum ada link'}</span>`}
+      </div>
+    </div>
+    <button class="cb ${x.state === 'done' ? 'on' : ''}" data-lapcb="${x.p.id}" aria-label="Tandai sudah dilaporkan">${x.state === 'done' ? ICON.check : ''}</button>
+  </div>`;
+}
+function bindLapor(root, vm, after) {
+  $$('[data-stop]', root).forEach(a => a.onclick = e => e.stopPropagation());
+  const open = id => formLapor(Store.get('pelaporan', id), vm, after);
+  $$('[data-lap]', root).forEach(el => el.onclick = () => open(el.dataset.lap));
+  $$('[data-lapcb]', root).forEach(b => b.onclick = e => { e.stopPropagation(); open(b.dataset.lapcb); });
+}
+/** Pelaporan bulan ini yang belum dilapor (untuk Beranda). */
+function laporBerjalan() {
+  return pelaporanList().map(p => statusLapor(p, thisMonth())).filter(x => x && x.state !== 'done');
+}
+function viewPelaporan(v) {
+  const vm = UI.lapVM;
+  const items = pelaporanList().map(p => statusLapor(p, vm)).filter(Boolean);
+  const nanti = pelaporanList().filter(p => !jadwalLapor(p, vm)).map(p => ({ p, j: nextJadwal(p, vm) })).filter(x => x.j);
+  const done = items.filter(x => x.state === 'done').length;
+  const order = { late: 0, today: 1, open: 2, soon: 3, done: 4 };
+  items.sort((a, b) => order[a.state] - order[b.state] || a.j.batas.localeCompare(b.j.batas) || (a.p.no || 0) - (b.p.no || 0));
+  v.innerHTML = `
+    <div class="datenav">
+      <button class="btn sm" id="lpPrev" aria-label="Bulan sebelumnya">${ICON.left}</button>
+      <div class="grow" style="text-align:center"><div class="h2">${fmtBulan(vm)}</div><div class="tiny">bulan pelaporan</div></div>
+      <button class="btn sm" id="lpNext" aria-label="Bulan berikutnya">${ICON.right}</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="row spread"><div><span class="big-num" style="font-size:28px">${done}</span><span class="muted"> / ${items.length} sudah dilapor</span></div>
+        <button class="btn sm" id="bKelola">Kelola daftar</button></div>
+      <div class="progress ${items.length && done === items.length ? 'over' : ''}" style="margin-top:10px"><span style="width:${items.length ? done / items.length * 100 : 0}%"></span></div>
+    </div>
+    <div class="section-title">Wajib lapor bulan ini</div>
+    <div>${items.length ? items.map(laporCard).join('') : `<div class="card">${emptyState('sun', 'Tidak ada pelaporan bulan ini')}</div>`}</div>
+    ${nanti.length ? `<div class="section-title">Berikutnya</div><div class="card flush list">${nanti.map(x => `<div class="item" data-lapedit="${x.p.id}"><div class="grow"><div class="t">${esc(x.p.nama)}</div><div class="small muted">${esc(x.j.label)} · batas ${fmtTgl(x.j.batas)}</div></div></div>`).join('')}</div>` : ''}
+    ${vm !== thisMonth() ? '<button class="btn sm" id="lpNow" style="margin-top:14px">Kembali ke bulan ini</button>' : ''}`;
+  $('#lpPrev').onclick = () => { UI.lapVM = shiftYm(vm, -1); render(); };
+  $('#lpNext').onclick = () => { UI.lapVM = shiftYm(vm, 1); render(); };
+  if ($('#lpNow')) $('#lpNow').onclick = () => { UI.lapVM = thisMonth(); render(); };
+  $('#bKelola').onclick = () => kelolaPelaporan();
+  $$('[data-lapedit]', v).forEach(el => el.onclick = () => kelolaPelaporan());
+  bindLapor(v, vm);
+}
+function formLapor(p, vm, after) {
+  const x = statusLapor(p, vm);
+  if (!x) return;
+  const k05 = Store.master.kategori.find(k => /pelaporan/i.test(k.nama)) || null;
+  const uraianDef = `Melaksanakan pelaporan ${p.nama} ${x.j.label.replace(/^Data /, 'data ')}`;
+  if (x.rec) {
+    const lg = x.rec.logId ? Store.get('log', x.rec.logId) : null;
+    openModal(`${sheetHead(p.nama, x.j.label)}
+      <div class="card"><div class="b">✓ Sudah dilaporkan ${fmtTgl(x.rec.tanggal)}</div>
+        ${x.rec.catatan ? `<div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(x.rec.catatan)}</div>` : ''}
+        ${lg ? `<div class="tiny muted" style="margin-top:6px">Tercatat di Log Harian: ${esc(lg.uraian)}</div>` : ''}</div>
+      ${p.link ? `<a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener" style="margin-top:14px">↗ ${esc(linkLabel(p))}</a>` : ''}
+      <div class="sheet-foot"><button class="btn bad" id="bUndo">Batalkan status</button><span class="grow"></span><button class="btn" data-close>Tutup</button></div>`, root => {
+      $('#bUndo', root).onclick = async () => {
+        if (!confirm('Batalkan status sudah lapor? (Log harian yang sudah tercatat tidak ikut terhapus)')) return;
+        await Store.del('lapor', x.id); closeModal(); toast('Status dibatalkan'); render(); after && after();
+      };
+    });
+    return;
+  }
+  openModal(`${sheetHead(`Tandai sudah lapor`, `${p.nama} · ${x.j.label} · batas ${fmtTglPendek(x.j.batas)}`)}
+    <form id="fLap" autocomplete="off">
+      ${p.link ? `<a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener" style="margin-bottom:14px">↗ Buka ${esc(linkLabel(p))}</a>` : ''}
+      <label class="field"><span>Tanggal dilaporkan</span><input type="date" class="input" name="tanggal" value="${today()}" required></label>
+      <label class="field"><span>Catatan (opsional)</span><textarea class="input" name="catatan" rows="2" placeholder="mis. capaian 92%, sudah konfirmasi ke PIC"></textarea></label>
+      <div class="card">
+        <label class="check" style="padding-top:0"><input type="checkbox" name="toLog" ${k05 ? 'checked' : ''}><span><b>Catat juga ke Log Harian</b></span></label>
+        <div id="lapLog">
+          <div class="grid2">
+            <label class="field"><span>Durasi (menit)</span><input type="number" class="input" name="durasi" min="1" value="15"></label>
+            <label class="field"><span>Kegiatan utama</span><select class="input" name="kategoriId">${katOptions(k05 ? k05.id : '')}</select></label>
+          </div>
+          <label class="field" style="margin-bottom:0"><span>Rincian kegiatan</span><textarea class="input" name="uraian" rows="2">${esc(uraianDef)}</textarea></label>
+        </div>
+      </div>
+      <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Simpan</button></div>
+    </form>`, root => {
+    const f = $('#fLap', root);
+    const tog = () => { $('#lapLog', root).style.display = f.toLog.checked ? '' : 'none'; };
+    f.toLog.onchange = tog; tog();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      let logId = '';
+      if (f.toLog.checked) {
+        const dur = Math.round(Number(f.durasi.value) || 0);
+        if (!f.kategoriId.value) return toast('Pilih kegiatan utama untuk log');
+        if (!(dur > 0)) return toast('Isi durasi');
+        const k = katById(f.kategoriId.value);
+        const lg = await Store.put('log', { tanggal: f.tanggal.value, mulai: '', selesai: '', durasi: dur, kategoriId: f.kategoriId.value, raId: (k && k.ra) || '', unit: '', uraian: f.uraian.value.trim(), sumber: 'pelaporan' });
+        logId = lg.id;
+      }
+      const prev = Store.data.lapor.get(x.id);
+      await Store.put('lapor', { ...(prev || {}), id: x.id, deleted: 0, pelaporanId: p.id, periode: x.j.periode, tanggal: f.tanggal.value, catatan: f.catatan.value.trim(), logId });
+      closeModal(); toast(`${p.nama} ditandai sudah lapor ✓`); render(); after && after();
+    };
+  });
+}
+function kelolaPelaporan() {
+  const rows = pelaporanList(true).map(p => ({ ...p }));
+  const removed = [];
+  const draw = root => {
+    $('#kpRows', root).innerHTML = rows.map((p, i) => `
+      <div class="master-row ${p.aktif === false ? 'off' : ''}" data-i="${i}">
+        <div class="row" style="align-items:flex-start">
+          <input class="input" style="width:58px" type="number" data-k="no" value="${p.no || i + 1}" aria-label="No">
+          <input class="input grow" data-k="nama" value="${esc(p.nama)}" placeholder="Nama pelaporan">
+        </div>
+        <div class="grid2" style="margin-top:6px">
+          <input class="input" data-k="link" value="${esc(p.link || '')}" placeholder="Link (https://…)">
+          <input class="input" data-k="linkLabel" value="${esc(p.linkLabel || '')}" placeholder="Nama link / file">
+        </div>
+        <div class="row wrap" style="margin-top:6px">
+          <select class="input" data-k="frek" style="width:auto"><option value="bulanan" ${p.frek !== 'triwulan' ? 'selected' : ''}>Setiap bulan</option><option value="triwulan" ${p.frek === 'triwulan' ? 'selected' : ''}>Setiap triwulan</option></select>
+          <label class="small">Tgl mulai <input class="input" style="width:64px;display:inline-block" type="number" min="0" max="31" data-k="tglMulai" value="${p.tglMulai || ''}" placeholder="–"></label>
+          <label class="small">Batas tgl <input class="input" style="width:64px;display:inline-block" type="number" min="1" max="31" data-k="tglBatas" value="${p.tglBatas || 10}"></label>
+          <label class="check small" style="padding:0"><input type="checkbox" data-k="aktif" ${p.aktif !== false ? 'checked' : ''}> Aktif</label>
+          <span class="grow"></span><button type="button" class="btn sm bad" data-del="${i}">Hapus</button>
+        </div>
+      </div>`).join('');
+    $$('[data-del]', root).forEach(b => b.onclick = () => { collect(root); const [r] = rows.splice(b.dataset.del, 1); if (r.id) removed.push(r.id); draw(root); });
+  };
+  const collect = root => $$('#kpRows .master-row', root).forEach(el => {
+    const o = rows[el.dataset.i];
+    $$('[data-k]', el).forEach(inp => { const k = inp.dataset.k; o[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? Number(inp.value) || 0 : inp.value.trim(); });
+  });
+  openModal(`${sheetHead('Kelola daftar pelaporan', 'Triwulan: dilapor bulan Jan, Apr, Jul, Okt untuk triwulan sebelumnya')}
+    <div id="kpRows"></div>
+    <button class="btn sm" id="kpAdd">${ICON.plus} Tambah pelaporan</button>
+    <div class="sheet-foot"><span class="grow"></span><button class="btn" data-close>Batal</button><button class="btn pri" id="kpSave">Simpan</button></div>`, root => {
+    draw(root);
+    $('#kpAdd', root).onclick = () => { collect(root); rows.push({ no: rows.length + 1, nama: '', link: '', linkLabel: '', frek: 'bulanan', tglMulai: 0, tglBatas: 10, aktif: true }); draw(root); $$('[data-k=nama]', root).pop().focus(); };
+    $('#kpSave', root).onclick = async () => {
+      collect(root);
+      if (rows.some(r => !r.nama)) return toast('Nama pelaporan masih ada yang kosong');
+      if (rows.some(r => r.link && !/^https?:\/\//i.test(r.link))) return toast('Link harus diawali https://');
+      for (const r of rows) {
+        const old = r.id && Store.get('pelaporan', r.id);
+        const { _dirty, ...cmp } = old || {};
+        if (!old || JSON.stringify({ ...cmp, ...r }) !== JSON.stringify(cmp)) await Store.put('pelaporan', { ...(old || {}), ...r });
+      }
+      for (const id of removed) await Store.del('pelaporan', id);
+      closeModal(); toast('Daftar pelaporan disimpan'); render();
+    };
+  }, { wide: true });
 }
 
 // =====================================================================
@@ -1058,6 +1302,25 @@ function formNote(rec) {
 // =====================================================================
 // LAPORAN & EXPORT EXCEL
 // =====================================================================
+function rapatTeks(ym, list) {
+  return `*Daftar rapat yang dihadiri — ${fmtBulan(ym)}*\n\n` + list.map((l, i) =>
+    `${i + 1}. ${fmtTgl(l.tanggal)}${l.mulai ? `, ${l.mulai}${l.selesai ? '–' + l.selesai : ''}` : ''}\n   ${l.uraian || '(tanpa topik)'}${l.unit ? `\n   Tempat: ${l.unit}` : ''}${l.notulen ? `\n   Hasil: ${l.notulen.replace(/\n/g, '; ')}` : ''}`).join('\n\n');
+}
+function rapatSection(ym) {
+  const list = rapatList(ym);
+  const tot = list.reduce((a, l) => a + (Number(l.durasi) || 0), 0);
+  return `<div class="section-title">Rapat yang dihadiri · ${list.length}${list.length ? `<button class="btn sm" id="bCopyRapat" style="margin-left:auto">${ICON.copy} Salin daftar</button>` : ''}</div>
+    ${list.length ? `<div class="card flush"><table class="ttbl rtbl">
+      <thead><tr><th class="c-no">No</th><th class="r-tg">Tanggal & jam</th><th>Topik / agenda</th><th class="r-tp">Tempat</th><th class="r-du">Durasi</th></tr></thead>
+      <tbody>${list.map((l, i) => `<tr data-rlog="${l.id}" class="ckrow">
+        <td class="c-no">${i + 1}</td>
+        <td class="r-tg"><b>${fmtTglPendek(l.tanggal)}</b><br><span class="tiny muted">${HARI[parseYmd(l.tanggal).getDay()]}${l.mulai ? ' · ' + l.mulai + (l.selesai ? '–' + l.selesai : '') : ''}</span></td>
+        <td><div class="b">${esc(l.uraian || '(tanpa topik)')}</div>${l.notulen ? `<div class="small muted clamp2" style="white-space:pre-wrap">${esc(l.notulen)}</div>` : ''}</td>
+        <td class="r-tp">${esc(l.unit || '—')}</td>
+        <td class="r-du">${fmtMenit(l.durasi)}</td></tr>`).join('')}</tbody></table>
+      <div class="small muted" style="padding:9px 14px;border-top:1px solid #2b262233">Total ${fmtMenit(tot)} · ketuk baris untuk melihat/ubah notulen</div></div>`
+      : `<div class="card">${emptyState('paper', 'Belum ada rapat bulan ini', 'Catat lewat Log Harian dengan kegiatan "Menghadiri Briefing/Rapat/Diskusi".')}</div>`}`;
+}
 UI.sheetUrl = {};
 function viewLaporan(v) {
   const ym = UI.lapMonth;
@@ -1098,7 +1361,10 @@ function viewLaporan(v) {
       <tfoot><tr><td></td><td class="kat">Jumlah capaian poin harian</td>${M.dayTotals.map(t => `<td>${fmtNum(t)}</td>`).join('')}<td>${fmtNum(M.total)}</td></tr></tfoot>
     </table></div>
     <div class="hint">Merah = akhir pekan / libur. Atur cuti, sakit, dinas luar, atau libur nasional lewat status hari di menu Log Harian.</div>
+    ${rapatSection(ym)}
     <div class="row wrap" style="margin-top:16px"><button class="btn sm" id="bXls">${ICON.dl} Download .xlsx (cadangan offline)</button></div>`;
+  if ($('#bCopyRapat')) $('#bCopyRapat').onclick = () => copyText(rapatTeks(ym, rapatList(ym)));
+  $$('[data-rlog]', v).forEach(tr => tr.onclick = () => formLog(Store.get('log', tr.dataset.rlog)));
   if ($('#bGs')) $('#bGs').onclick = async () => {
     const b = $('#bGs'); b.disabled = true; b.innerHTML = `${ICON.sync} Memperbarui…`;
     try {
@@ -1228,6 +1494,19 @@ function exportBulanan(ym) {
   });
   [11, 7, 7, 7, 5, 40, 9, 40, 18, 55].forEach((w, i) => lg.width(i + 1, w));
   lg.freeze(2, 1);
+
+  // ---- Sheet: Rapat ----
+  const rp = wb.addSheet('Rapat');
+  rp.set(1, 1, `DAFTAR RAPAT YANG DIHADIRI — ${fmtBulan(ym).toUpperCase()}`, { bold: true, size: 13 });
+  ['No', 'Tanggal', 'Jam', 'Topik / Agenda', 'Tempat / Penyelenggara', 'Durasi (menit)', 'Notulen / Hasil'].forEach((t, i) => rp.set(3, i + 1, t, HEAD));
+  const rl = rapatList(ym);
+  rl.forEach((l, i) => {
+    [i + 1, fmtTgl(l.tanggal), l.mulai ? l.mulai + (l.selesai ? '–' + l.selesai : '') : '', l.uraian || '', l.unit || '', Number(l.durasi) || 0, l.notulen || '']
+      .forEach((val, c) => rp.set(4 + i, c + 1, val, { ...T, v: 'top', wrap: c >= 3, h: c === 0 || c === 5 ? 'center' : undefined }));
+  });
+  if (!rl.length) rp.set(4, 1, 'Belum ada rapat bulan ini', { italic: true, color: '808080' });
+  [5, 22, 12, 45, 25, 10, 50].forEach((w, i) => rp.width(i + 1, w));
+  rp.freeze(4, 1);
 
   // ---- Sheet 4: Cek Data ----
   const cd = wb.addSheet('Cek Data');
