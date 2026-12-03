@@ -40,6 +40,7 @@
 body[data-r="log"], body[data-r="laporan"] { --band: var(--mint); }
 body[data-r="cek"], body[data-r="catatan"] { --band: var(--sky); }
 body[data-r="todo"], body[data-r="pengaturan"] { --band: var(--peach); }
+body[data-r="pelaporan"] { --band: var(--salmon); }
 
 * { box-sizing: border-box; }
 html { background: var(--bg); }
@@ -81,7 +82,7 @@ a { color: var(--ink); }
 /* ---------- Nav ---------- */
 .nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
   height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding: 6px 6px env(safe-area-inset-bottom);
   background: var(--peach); border-top: var(--bw) solid var(--ink);
 }
@@ -151,7 +152,8 @@ a { color: var(--ink); }
 .notif:nth-child(even) .dchip { transform: rotate(2deg); }
 
 /* ---------- Tiles ---------- */
-.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+@media (max-width: 480px) { .tile { padding: 10px; } .tile svg { display: none; } .tile .l { font-size: 11.5px; } }
 .tile { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: var(--bw) solid var(--ink); border-radius: 18px; padding: 12px 14px; box-shadow: var(--sh); text-decoration: none; color: var(--ink); background: var(--card); }
 .tile .n { font-size: 22px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 .tile .l { font-size: 12.5px; font-weight: 500; line-height: 1.25; }
@@ -279,7 +281,7 @@ input[type=date].input, input[type=time].input, input[type=month].input { paddin
 .sheet-head .h2 { font-size: 20px; font-weight: 700; }
 .sheet-foot { position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); background: var(--bg); padding: 12px 0 6px; border-top: 1px solid #2b262233; display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 
-.toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 28px); transform: translateX(-50%); z-index: 60; background: var(--mint); color: var(--ink); padding: 10px 18px; border-radius: 99px; font-size: 14px; font-weight: 600; border: var(--bw) solid var(--ink); box-shadow: var(--sh-lg); max-width: 90vw; }
+.toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 28px); transform: translateX(-50%); z-index: 60; background: var(--mint); color: var(--ink); padding: 10px 18px; border-radius: 16px; font-size: 14px; font-weight: 600; border: var(--bw) solid var(--ink); box-shadow: var(--sh-lg); max-width: min(90vw, 420px); text-align: center; }
 
 /* ---------- Tabel ---------- */
 .tbl-wrap { overflow: auto; border: var(--bw) solid var(--ink); border-radius: 16px; background: var(--card); max-height: 70vh; box-shadow: var(--sh); }
@@ -314,6 +316,9 @@ table.tbl { border-collapse: collapse; font-size: 12.5px; width: max-content; mi
 .trow .tno { text-align: center; font-weight: 600; font-size: 13px; }
 .trow.thead { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .trow.thead span:first-child { text-align: center; }
+/* tabel rapat */
+.rtbl .r-tg { width: 120px; } .rtbl .r-tp { width: 22%; } .rtbl .r-du { width: 74px; white-space: nowrap; }
+@media (max-width: 600px) { .rtbl .r-tp, .rtbl th.r-tp { display: none; } .rtbl .r-tg { width: 86px; } }
 /* tabel temuan per pengecekan */
 .tgroup + .tgroup { border-top: var(--bw) solid var(--ink); }
 .tg-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 10px 14px; background: var(--sky-2); border-bottom: 1px solid #2b262233; }
@@ -329,6 +334,11 @@ table.tbl { border-collapse: collapse; font-size: 12.5px; width: max-content; mi
 .ttbl .c-ck { width: 44px; text-align: center; }
 .ttbl .c-ck input { width: 20px; height: 20px; accent-color: var(--mint-d); margin: 0; }
 .ttbl .c-dn { width: 110px; font-size: 12px; color: var(--muted); }
+.ttbl .c-ac { width: 128px; text-align: right; padding: 4px 6px; }
+.ttbl .c-ac .btn { min-height: 30px; font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.tg-head .btn { margin-left: auto; min-height: 30px; font-size: 12px; padding: 2px 10px; }
+.section-title .btn { font-size: 13px; font-weight: 600; letter-spacing: 0; }
+@media (max-width: 600px) { .ttbl .c-ac { width: 44px; } .ttbl .c-ac .btn { font-size: 0; padding: 2px 6px; } .ttbl .c-ac .btn::before { content: '↻'; font-size: 16px; } }
 .ttbl tr.ckrow { cursor: pointer; }
 .ttbl tr.ckrow:hover { background: #2b262208; }
 .ttbl tr.on td { background: var(--mint-2); }
@@ -353,6 +363,17 @@ table.tbl { border-collapse: collapse; font-size: 12.5px; width: max-content; mi
 
 .master-row { border: var(--bw) solid var(--ink); border-radius: 16px; padding: 10px; background: var(--card); margin-bottom: 10px; }
 .master-row.off { opacity: .55; }
+
+/* ---------- Pelaporan ---------- */
+.nav .sm { display: none; }
+@media (max-width: 899px) { .nav .lg { display: none; } .nav .sm { display: inline; } .nav a { font-size: 9.5px; } .nav a svg { width: 30px; padding: 3px 4px; } }
+.lcard.done { opacity: .78; }
+.lcard.done .t { text-decoration: line-through; text-decoration-color: #2b262277; }
+.badge.linkb { background: var(--sky-2); text-decoration: none; color: var(--ink); max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.badge.linkb:hover { background: var(--sky); }
+.badge.muted-b { border-style: dashed; color: var(--muted); max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.dchip .d { white-space: nowrap; }
+.lcard .dchip .d { font-size: 17px; }
 
 /* ---------- Catatan lepas ---------- */
 .notes { columns: 2 160px; column-gap: 12px; }
