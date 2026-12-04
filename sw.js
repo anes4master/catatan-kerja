@@ -1,6 +1,6 @@
 /* Service worker: membuat aplikasi bisa dibuka tanpa internet.
  * Naikkan VERSION setiap kali mengubah file aplikasi agar HP mengambil versi baru. */
-const VERSION = 'ck-v1.9.0';
+const VERSION = 'ck-v1.9.1';
 const FONT_CACHE = 'ck-fonts';
 const ASSETS = [
   './',
