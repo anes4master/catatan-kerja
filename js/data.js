@@ -4,8 +4,8 @@
  */
 'use strict';
 
-const APP_VERSION = '1.8.0';
-const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan', 'pelaporan', 'lapor'];
+const APP_VERSION = '1.9.0';
+const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan', 'pelaporan', 'lapor', 'fixdata'];
 
 // ---------- Master default (dari form resmi) ----------
 const DEFAULT_RA = [
@@ -47,6 +47,106 @@ const DEFAULT_KATEGORI = [
   ['k16', 'Melaksanakan tugas administrasi lainnya', 15, 0.5, 'ra08'],
   ['k17', 'Kegiatan Mutu (Djakcha 2026, HKN & HUT Djamil)', 30, 1, 'ra15'],
   ['k18', 'Melaksanakan tugas/kegiatan tambahan', 15, 0.5, 'ra15'],
+];
+
+// ---------- Daftar unit (Cek Unit.xlsx) & daftar Fix Data (form cek data vv.xlsx) ----------
+const DEFAULT_UNIT_CEK = ["IGD", "IRJ", "IPJT", "IBS", "Irna Ambun Pagi", "Irna Non Bedah 1", "Irna Non Bedah 2", "Irna Bedah 1", "Irna Bedah 2", "Irna Anak", "Irna Keb", "IRI", "Ins Radiologi", "Ins Laboratorium", "IDT", "Ins. Layanan Non JKN", "MPP", "Ponek"];
+// t:"g" = judul kelompok; p = induk (baris rincian per unit)
+const DEFAULT_FIXDATA = [
+  {"id": "g-inm", "t": "g", "nama": "Indikator Nasional Mutu (INM)"},
+  {"id": "INM01", "kode": "INM01", "nama": "Kepatuhan kebersihan tangan"},
+  {"id": "INM02", "kode": "INM02", "nama": "Kepatuhan penggunaan Alat Pelindung Diri (APD)"},
+  {"id": "INM03", "kode": "INM03", "nama": "Kepatuhan identifikasi pasien"},
+  {"id": "INM03/irna-ambun-pagi", "nama": "Irna Ambun Pagi", "p": "INM03"},
+  {"id": "INM03/irna-anak", "nama": "Irna Anak", "p": "INM03"},
+  {"id": "INM03/irna-bedah-1", "nama": "Irna Bedah 1", "p": "INM03"},
+  {"id": "INM03/irna-bedah-2", "nama": "Irna Bedah 2", "p": "INM03"},
+  {"id": "INM03/irna-kebidanan", "nama": "Irna Kebidanan", "p": "INM03"},
+  {"id": "INM03/irna-non-bedah-1", "nama": "Irna Non Bedah 1", "p": "INM03"},
+  {"id": "INM03/irna-non-bedah-2", "nama": "Irna Non Bedah 2", "p": "INM03"},
+  {"id": "INM03/ibs", "nama": "IBS", "p": "INM03"},
+  {"id": "INM03/idt", "nama": "IDT", "p": "INM03"},
+  {"id": "INM03/igd", "nama": "IGD", "p": "INM03"},
+  {"id": "INM03/ipjt", "nama": "IPJT", "p": "INM03"},
+  {"id": "INM03/ipjt-rajal", "nama": "IPJT RAJAL", "p": "INM03"},
+  {"id": "INM03/iri", "nama": "IRI", "p": "INM03"},
+  {"id": "INM03/irj", "nama": "IRJ", "p": "INM03"},
+  {"id": "INM03/ins-laboratorium", "nama": "Ins. Laboratorium", "p": "INM03"},
+  {"id": "INM03/ins-non-jkn", "nama": "Ins. Non JKN", "p": "INM03"},
+  {"id": "INM03/ins-radiologi", "nama": "Ins. Radiologi", "p": "INM03"},
+  {"id": "INM03/ins-rehab-medik", "nama": "Ins. Rehab Medik", "p": "INM03"},
+  {"id": "INM04", "kode": "INM04", "nama": "Waktu tanggap operasi seksio sesarea emergensi"},
+  {"id": "INM05", "kode": "INM05", "nama": "Waktu tunggu rawat jalan"},
+  {"id": "INM06", "kode": "INM06", "nama": "Penundaan operasi elektif"},
+  {"id": "INM07", "kode": "INM07", "nama": "Kepatuhan waktu visite dokter"},
+  {"id": "INM07/irna-ambun-pagi", "nama": "Irna Ambun Pagi", "p": "INM07"},
+  {"id": "INM07/irna-anak", "nama": "Irna Anak", "p": "INM07"},
+  {"id": "INM07/irna-bedah-1", "nama": "Irna Bedah 1", "p": "INM07"},
+  {"id": "INM07/irna-bedah-2", "nama": "Irna Bedah 2", "p": "INM07"},
+  {"id": "INM07/irna-kebidanan", "nama": "Irna Kebidanan", "p": "INM07"},
+  {"id": "INM07/irna-non-bedah-1", "nama": "Irna Non Bedah 1", "p": "INM07"},
+  {"id": "INM07/irna-non-bedah-2", "nama": "Irna Non Bedah 2", "p": "INM07"},
+  {"id": "INM07/ipjt", "nama": "IPJT", "p": "INM07"},
+  {"id": "INM07/iri", "nama": "IRI", "p": "INM07"},
+  {"id": "INM08", "kode": "INM08", "nama": "Pelaporan Hasil Kritis Laboratorium"},
+  {"id": "INM09", "kode": "INM09", "nama": "Kepatuhan penggunaan formularium nasional"},
+  {"id": "INM10", "kode": "INM10", "nama": "Kepatuhan terhadap alur klinis (clinical pathway)"},
+  {"id": "INM11", "kode": "INM11", "nama": "Kepatuhan upaya pencegahan risiko pasien jatuh"},
+  {"id": "INM11/irna-ambun-pagi", "nama": "Irna Ambun Pagi", "p": "INM11"},
+  {"id": "INM11/irna-bedah-1", "nama": "Irna Bedah 1", "p": "INM11"},
+  {"id": "INM11/irna-bedah-2", "nama": "Irna Bedah 2", "p": "INM11"},
+  {"id": "INM11/irna-non-bedah-1", "nama": "Irna Non Bedah 1", "p": "INM11"},
+  {"id": "INM11/irna-non-bedah-2", "nama": "Irna Non Bedah 2", "p": "INM11"},
+  {"id": "INM11/irna-kebidanan", "nama": "Irna Kebidanan", "p": "INM11"},
+  {"id": "INM11/irna-anak", "nama": "Irna Anak", "p": "INM11"},
+  {"id": "INM11/ipjt", "nama": "IPJT", "p": "INM11"},
+  {"id": "INM11/iri", "nama": "IRI", "p": "INM11"},
+  {"id": "INM12", "kode": "INM12", "nama": "Kecepatan waktu tanggap komplain"},
+  {"id": "INM13", "kode": "INM13", "nama": "Kepuasan pasien"},
+  {"id": "g-kpi", "t": "g", "nama": "KPI"},
+  {"id": "KPI01", "kode": "KPI01", "nama": "Waktu Pelayanan Rawat Jalan Tanpa Pemeriksaan Penunjang"},
+  {"id": "KPI02", "kode": "KPI02", "nama": "Waktu Pemeriksaan Laboratorium"},
+  {"id": "KPI03", "kode": "KPI03", "nama": "Waktu Tunggu Pelayanan Radiologi"},
+  {"id": "KPI04", "kode": "KPI04", "nama": "Pembatalan Operasi Elektif"},
+  {"id": "KPI04/irna-bedah-1", "nama": "Irna Bedah 1", "p": "KPI04"},
+  {"id": "KPI04/irna-bedah-2", "nama": "Irna Bedah 2", "p": "KPI04"},
+  {"id": "KPI04/irna-non-bedah-1", "nama": "Irna Non Bedah 1", "p": "KPI04"},
+  {"id": "KPI04/irna-non-bedah-2", "nama": "Irna Non Bedah 2", "p": "KPI04"},
+  {"id": "KPI04/irna-kebidanan", "nama": "Irna Kebidanan", "p": "KPI04"},
+  {"id": "KPI04/irna-anak", "nama": "Irna Anak", "p": "KPI04"},
+  {"id": "KPI04/irna-ambun-pagi", "nama": "Irna Ambun Pagi", "p": "KPI04"},
+  {"id": "KPI05", "kode": "KPI05", "nama": "Waktu Pelayanan pasien di IGD ≤ 4 jam"},
+  {"id": "KPI06", "kode": "KPI06", "nama": "Waktu Masuk Rawat Inap"},
+  {"id": "KPI07", "kode": "KPI07", "nama": "Realisasi pasien yang direncanakan pulang H-1"},
+  {"id": "g-ksm", "t": "g", "nama": "IKT KSM"},
+  {"id": "KSM-1", "kode": "1", "nama": "IKT Gigi Mulut"},
+  {"id": "KSM-2", "kode": "2", "nama": "IKT Radioterapi"},
+  {"id": "KSM-3", "kode": "3", "nama": "Acara Ilmiah"},
+  {"id": "KSM-4", "kode": "4", "nama": "Kehadiran DPJP Poli Rajal"},
+  {"id": "KSM-5", "kode": "5", "nama": "Fornas ICU Kulkel"},
+  {"id": "KSM-6", "kode": "6", "nama": "Kehadiran tindakan operasi DPJP"},
+  {"id": "KSM-7", "kode": "7", "nama": "IKT Radiologi"},
+  {"id": "KSM-8", "kode": "8", "nama": "Kehadiran tindakan Anestesi DPJA"},
+  {"id": "KSM-9", "kode": "9", "nama": "Visite DPJP"},
+  {"id": "KSM-10", "kode": "10", "nama": "Pre Visite Anestesi"},
+  {"id": "KSM-10/irna-bedah-1", "nama": "Irna Bedah 1", "p": "KSM-10"},
+  {"id": "KSM-10/irna-bedah-2", "nama": "Irna Bedah 2", "p": "KSM-10"},
+  {"id": "KSM-10/irna-non-bedah-1", "nama": "Irna Non Bedah 1", "p": "KSM-10"},
+  {"id": "KSM-10/irna-non-bedah-2", "nama": "Irna Non Bedah 2", "p": "KSM-10"},
+  {"id": "KSM-10/irna-kebidanan", "nama": "Irna Kebidanan", "p": "KSM-10"},
+  {"id": "KSM-10/irna-anak", "nama": "Irna Anak", "p": "KSM-10"},
+  {"id": "KSM-10/irna-ambun-pagi", "nama": "Irna Ambun Pagi", "p": "KSM-10"},
+  {"id": "KSM-11", "kode": "11", "nama": "Tindakan Cathlab, Hadir Poli Jantung"},
+  {"id": "KSM-12", "kode": "12", "nama": "RM Rajal"},
+  {"id": "KSM-13", "kode": "13", "nama": "RM Ranap"},
+  {"id": "KSM-14", "kode": "14", "nama": "IKT-KSM Labor"},
+  {"id": "KSM-15", "kode": "15", "nama": "Kehadiran Rapat & Implementasi hasil rapat"},
+  {"id": "KSM-15b", "kode": "15b", "nama": "Kehadiran Rapat & Implementasi hasil rapat (THT)"},
+  {"id": "KSM-16", "kode": "16", "nama": "Kepatuhan PPK"},
+  {"id": "KSM-17", "kode": "17", "nama": "IKT Farmako"},
+  {"id": "KSM-18", "kode": "18", "nama": "IKT Gizi Klinik"},
+  {"id": "KSM-19", "kode": "19", "nama": "IKT Forensik"},
+  {"id": "KSM-20", "kode": "20", "nama": "IKT KSM Rehab Medik"},
 ];
 
 // [id, nama, link, label link, frekuensi, tgl mulai (0 = tidak ada), tgl batas]
@@ -102,7 +202,7 @@ const IDB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const req = indexedDB.open('catatan-kerja', 4);
+      const req = indexedDB.open('catatan-kerja', 5);
       req.onupgradeneeded = () => {
         const db = req.result;
         TABLES.forEach(t => { if (!db.objectStoreNames.contains(t)) db.createObjectStore(t, { keyPath: 'id' }); });
@@ -205,7 +305,7 @@ const Store = {
 function syncCtx() {
   const s = Store.settings;
   const { _dirty, ...m } = Store.master;
-  return { master: m, masterUpdatedAt: m.updatedAt || 0, pembulatan: s.pembulatan, target: s.target, nama: s.nama, nip: s.nip, jabatan: s.jabatan, unitKerja: s.unitKerja };
+  return { master: m, masterUpdatedAt: m.updatedAt || 0, unitCek: unitCekList(), fixData: fixDataList(), pembulatan: s.pembulatan, target: s.target, nama: s.nama, nip: s.nip, jabatan: s.jabatan, unitKerja: s.unitKerja };
 }
 const Sync = {
   timer: null, busy: false, status: 'idle', error: '', onChange: null,
@@ -360,6 +460,28 @@ function buildMatrix(ym) {
   days.forEach((dd, i) => { dd.hasData = rows.some(r => r.vals[i]); });
   return { ym, Y, M, days, rows, dayTotals, total: Math.round(dayTotals.reduce((a, b) => a + b, 0) * 100) / 100, logs };
 }
+// ---------- Fix Unit & Fix Data ----------
+function unitCekList() { const m = Store.master; return (m.unitCek && m.unitCek.length ? m.unitCek : DEFAULT_UNIT_CEK).slice(); }
+function fixDataList() { const m = Store.master; return (m.fixData && m.fixData.length ? m.fixData : DEFAULT_FIXDATA).slice(); }
+function fixDataLeaves() { const l = fixDataList(); return l.filter(i => i.t !== 'g' && !l.some(j => j.p === i.id)); }
+/** Samakan penulisan nama unit: "Bedah 2" = "Irna Bedah 2", "Ins. Laboratorium" = "Ins Laboratorium", "Irna Keb" = "Irna Kebidanan". */
+function normUnit(s) {
+  let x = ' ' + String(s || '').toLowerCase().replace(/[.,()/_-]+/g, ' ') + ' ';
+  x = x.replace(/\s(irna|ins|instalasi|ruang|unit)\s/g, ' ').replace(/\s(irna|ins|instalasi)\s/g, ' ');
+  x = x.replace(/\skeb\s/g, ' kebidanan ').replace(/\slab\s/g, ' laboratorium ').replace(/\slayanan non jkn\s/g, ' non jkn ');
+  return x.replace(/\s+/g, ' ').trim();
+}
+/** Status unit untuk periode data ym: 'fix' | 'proses' | 'belum' | 'nanti' (bulan belum waktunya dicek). */
+function statusUnit(unit, ym) {
+  const n = normUnit(unit);
+  const list = Store.all('cek').filter(c => c.periode === ym && normUnit(c.unit) === n);
+  if (list.length) return { st: list.every(c => c.status === 'fix') ? 'fix' : 'proses', list };
+  if (ym >= today().slice(0, 7)) return { st: 'nanti', list };
+  return { st: 'belum', list };
+}
+const fixDataId = (itemId, ym) => `${itemId}_${ym}`;
+function isReady(itemId, ym) { return !!Store.get('fixdata', fixDataId(itemId, ym)); }
+
 /** Kegiatan yang dianggap rapat: nama mengandung rapat/briefing/diskusi. */
 function rapatKatIds() { return Store.master.kategori.filter(k => /rapat|briefing|diskusi/i.test(k.nama)).map(k => k.id); }
 function rapatList(ym) {

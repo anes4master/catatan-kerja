@@ -47,6 +47,7 @@ function toast(msg, ms = 2200) {
 }
 function openModal(html, onMount, opts = {}) {
   $('#modal .sheet').classList.toggle('wide', !!opts.wide);
+  $('#modalBody').oninput = null; $('#modalBody').onchange = null;
   $('#modalBody').innerHTML = html;
   $('#modal').hidden = false;
   document.body.style.overflow = 'hidden';
@@ -692,8 +693,8 @@ function cekItem(x) {
 }
 function bindCekList(root) { $$('[data-cek]', root).forEach(el => el.onclick = () => cekDetail(el.dataset.cek)); }
 
-function viewCek(v) {
-  const all = Store.all('cek');
+function viewCekProses(v) {
+  const all = Store.all('cek').filter(c => !c.backfill);
   const q = UI.cekCari.toLowerCase();
   const list = all.filter(c => UI.cekFilter === 'semua' || (UI.cekFilter === 'fix' ? c.status === 'fix' : c.status !== 'fix'))
     .filter(c => !q || [c.unit, c.indikator, c.periode && fmtBulan(c.periode)].join(' ').toLowerCase().includes(q))
@@ -703,7 +704,7 @@ function viewCek(v) {
   const nProses = all.filter(c => c.status !== 'fix').length;
 
   v.innerHTML = `
-    <div class="row" style="gap:8px">
+    <div class="row" style="gap:8px;margin-top:12px">
       <input class="input grow" id="cari" placeholder="Cari unit / indikator…" value="${esc(UI.cekCari)}">
     </div>
     <div class="chips" style="margin:10px 0">
@@ -720,15 +721,16 @@ function viewCek(v) {
   bindCekList(v);
 }
 
-function formCek(rec) {
+function formCek(rec, preset = {}) {
   const isNew = !rec;
-  const r = rec ? { ...rec } : { unit: '', periode: prevMonth(), indikator: '', catatan: '', status: 'proses' };
-  const units = unitList();
+  const r = rec ? { ...rec } : { unit: preset.unit || '', periode: preset.periode || prevMonth(), indikator: '', catatan: '', status: 'proses' };
+  const units = [...new Set([...unitCekList(), ...unitList()])];
   openModal(`
     ${sheetHead(isNew ? 'Pengecekan data baru' : 'Ubah pengecekan')}
     <form id="fCek" autocomplete="off">
       <label class="field"><span>Unit</span><input class="input" name="unit" list="dlUnit2" value="${esc(r.unit)}" required placeholder="mis. ICU">
-        <datalist id="dlUnit2">${units.map(u => `<option value="${esc(u)}">`).join('')}</datalist></label>
+        <datalist id="dlUnit2">${units.map(u => `<option value="${esc(u)}">`).join('')}</datalist>
+        <div class="hint" id="uMatch"></div></label>
       <div class="grid2">
         <label class="field"><span>Periode data</span><input type="month" class="input" name="periode" value="${esc(r.periode)}" required></label>
         <label class="field"><span>Indikator / jenis data (opsional)</span><input class="input" name="indikator" value="${esc(r.indikator || '')}" placeholder="mis. INM"></label>
@@ -741,6 +743,11 @@ function formCek(rec) {
       </div>
     </form>`, root => {
     const f = $('#fCek', root);
+    const um = () => {
+      const v = f.unit.value.trim(); const hit = unitCekList().find(u => normUnit(u) === normUnit(v));
+      $('#uMatch', root).innerHTML = !v ? '' : hit ? `✓ Masuk ke Fix Unit sebagai <b>${esc(hit)}</b>` : '<span style="color:var(--bad)">⚠ Tidak ada di daftar Fix Unit. Pilih dari daftar atau tambahkan di Kelola unit.</span>';
+    };
+    f.unit.oninput = um; um();
     f.onsubmit = async e => {
       e.preventDefault();
       const out = await Store.put('cek', { ...r, unit: f.unit.value.trim(), periode: f.periode.value, indikator: f.indikator.value.trim(), catatan: f.catatan.value.trim() });
@@ -1065,6 +1072,353 @@ function formPutaran(cekId) {
       render(); cekDetail(c.id);
     };
   }, { wide: true });
+}
+
+// =====================================================================
+// CEK DATA: tab Proses Cek · Fix Unit · Fix Data
+// =====================================================================
+UI.cekTab = 'proses'; UI.fuYear = Number(prevMonth().slice(0, 4)); UI.fuQuick = false;
+UI.fdMonth = prevMonth(); UI.fdView = 'list'; UI.fdOpen = {};
+const BLN3 = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const ST_ICON = {
+  fix: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
+  proses: '<svg viewBox="0 0 24 24"><path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9"/></svg>',
+  belum: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+  nanti: '<svg viewBox="0 0 24 24"><path d="M8 12h8"/></svg>',
+};
+const ST_LABEL = { fix: 'Fix', proses: 'Proses cek', belum: 'Belum dicek', nanti: 'Belum waktunya' };
+const ymOf = (y, m) => `${y}-${pad(m)}`;
+/** Sel yang terisi di Excel/Sheets dianggap "sudah". */
+const isMark = v => { const t = String(v || '').trim().toLowerCase(); return !!t && !['-', '0', 'belum', 'false', 'tidak', 'no', 'n'].includes(t); };
+
+function viewCek(v) {
+  const tabs = [['proses', 'Proses Cek'], ['unit', 'Fix Unit'], ['data', 'Fix Data']];
+  v.innerHTML = `<div class="seg" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${UI.cekTab === k}" class="${UI.cekTab === k ? 'on' : ''}" data-ctab="${k}">${l}</button>`).join('')}</div><div id="cekBody"></div>`;
+  $$('[data-ctab]', v).forEach(b => b.onclick = () => { UI.cekTab = b.dataset.ctab; render(); });
+  const body = $('#cekBody', v);
+  if (UI.cekTab === 'unit') viewFixUnit(body);
+  else if (UI.cekTab === 'data') viewFixData(body);
+  else viewCekProses(body);
+}
+
+// ---------------- FIX UNIT ----------------
+function fuCell(unit, y, m) {
+  const ym = ymOf(y, m);
+  const s = statusUnit(unit, ym);
+  const backfill = s.list.length && s.list.every(c => c.backfill);
+  return { ym, ...s, backfill };
+}
+function viewFixUnit(v) {
+  const y = UI.fuYear;
+  const units = unitCekList();
+  const last = prevMonth();
+  const lastY = Number(last.slice(0, 4)), lastM = Number(last.slice(5, 7));
+  const sumYm = y === lastY ? last : ymOf(y, 12);
+  const cnt = { fix: 0, proses: 0, belum: 0 };
+  units.forEach(u => { const s = statusUnit(u, sumYm).st; if (cnt[s] !== undefined) cnt[s]++; });
+  const tot = units.length || 1;
+  v.innerHTML = `
+    <div class="datenav" style="margin-top:12px">
+      <button class="btn sm" data-fy="-1" aria-label="Tahun sebelumnya">${ICON.left}</button>
+      <div class="grow" style="text-align:center"><div class="h2">Fix Unit ${y}</div><div class="tiny">otomatis dari pengecekan</div></div>
+      <button class="btn sm" data-fy="1" aria-label="Tahun berikutnya">${ICON.right}</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="row spread wrap"><div class="b">Data ${fmtBulan(sumYm)}</div>
+        <div class="row wrap" style="gap:6px"><span class="stp fix">${ST_ICON.fix}${cnt.fix} fix</span><span class="stp proses">${ST_ICON.proses}${cnt.proses} proses</span><span class="stp belum">${ST_ICON.belum}${cnt.belum} belum</span></div></div>
+      <div class="stackbar"><span class="fix" style="width:${cnt.fix / tot * 100}%"></span><span class="proses" style="width:${cnt.proses / tot * 100}%"></span><span class="belum" style="width:${cnt.belum / tot * 100}%"></span></div>
+    </div>
+    <div class="row wrap" style="margin:14px 0 10px;gap:8px">
+      <button class="chip ${UI.fuQuick ? 'on' : ''}" id="fuQuick" aria-pressed="${UI.fuQuick}">⚡ Isi cepat ${UI.fuQuick ? 'ON' : 'OFF'}</button>
+      <button class="btn sm" id="fuBulk">✓ Tandai FIX massal</button>
+      <button class="btn sm" id="fuPaste">${ICON.copy} Tempel dari Excel</button>
+      <button class="btn sm" id="fuCopy">${ICON.copy} Salin tabel</button>
+      <button class="btn sm ghost" id="fuUnits">Kelola unit</button>
+    </div>
+    ${UI.fuQuick ? '<div class="hint" style="margin:-2px 0 10px">Isi cepat: ketuk sel merah untuk langsung menandai FIX (tanpa detail pengecekan). Ketuk lagi untuk membatalkan.</div>' : ''}
+    <div class="tbl-wrap fu-wrap"><table class="fgrid-tbl">
+      <thead><tr><th class="u">Unit</th>${BLN3.map((b, i) => `<th>${b}</th>`).join('')}</tr></thead>
+      <tbody>${units.map(u => `<tr><th class="u" scope="row">${esc(u)}</th>${BLN3.map((b, i) => {
+        const c = fuCell(u, y, i + 1);
+        return `<td><button class="stc ${c.st}${c.backfill ? ' bf' : ''}" data-fu="${esc(u)}" data-ym="${c.ym}" aria-label="${esc(u)} ${b} ${y}: ${ST_LABEL[c.st]}" title="${esc(u)} · ${b} ${y}: ${ST_LABEL[c.st]}${c.backfill ? ' (isi cepat)' : ''}">${ST_ICON[c.st]}</button></td>`;
+      }).join('')}</tr>`).join('')}</tbody>
+    </table></div>
+    <div class="legend"><span><i class="lg-fix"></i>Fix</span><span><i class="lg-proses"></i>Proses cek</span><span><i class="lg-belum"></i>Belum dicek</span><span><i class="lg-nanti"></i>Belum waktunya</span></div>`;
+  $$('[data-fy]', v).forEach(b => b.onclick = () => { UI.fuYear += Number(b.dataset.fy); render(); });
+  $('#fuQuick', v).onclick = () => { UI.fuQuick = !UI.fuQuick; render(); };
+  $('#fuBulk', v).onclick = () => fuBulk();
+  $('#fuPaste', v).onclick = () => fuPaste();
+  $('#fuCopy', v).onclick = () => copyText(fuTsv(y));
+  $('#fuUnits', v).onclick = () => kelolaUnit();
+  $$('[data-fu]', v).forEach(b => b.onclick = async () => {
+    const unit = b.dataset.fu, ym = b.dataset.ym;
+    const c = statusUnit(unit, ym);
+    if (c.st === 'nanti') return toast(`Data ${fmtBulan(ym)} belum waktunya dicek`);
+    if (UI.fuQuick && c.st === 'belum') { await Store.put('cek', { unit, periode: ym, indikator: '', catatan: 'Diisi lewat Fix Unit', status: 'fix', fixAt: '', backfill: true }); render(); return; }
+    if (UI.fuQuick && c.list.length && c.list.every(x => x.backfill)) { for (const x of c.list) await Store.del('cek', x.id); render(); return; }
+    if (!c.list.length) return formCek(null, { unit, periode: ym });
+    if (c.list.length === 1) return cekDetail(c.list[0].id);
+    openModal(`${sheetHead(unit, 'Data ' + fmtBulan(ym))}<div class="card flush list">${c.list.map(cekItem).join('')}</div>`, root => bindCekList(root));
+  });
+}
+function fuTsv(y) {
+  const rows = [['UNIT', ...BLN3.map((_, i) => i + 1)].join('\t')];
+  unitCekList().forEach(u => rows.push([u, ...BLN3.map((_, i) => { const s = statusUnit(u, ymOf(y, i + 1)).st; return s === 'fix' ? '✓' : s === 'proses' ? 'proses' : ''; })].join('\t')));
+  return rows.join('\n');
+}
+function monthRangeFields(from, to) {
+  return `<div class="grid2"><label class="field"><span>Dari bulan data</span><input type="month" class="input" name="dari" value="${from}" required></label>
+    <label class="field"><span>Sampai bulan data</span><input type="month" class="input" name="sampai" value="${to}" required></label></div>`;
+}
+function monthsBetween(a, b) { const out = []; let m = a; while (m <= b && out.length < 60) { out.push(m); m = shiftYm(m, 1); } return out; }
+function fuBulk() {
+  const units = unitCekList();
+  const y = UI.fuYear;
+  const defTo = shiftYm(prevMonth(), -1) < ymOf(y, 1) ? ymOf(y, 1) : (shiftYm(prevMonth(), -1) > ymOf(y, 12) ? ymOf(y, 12) : shiftYm(prevMonth(), -1));
+  openModal(`${sheetHead('Tandai FIX massal', 'Untuk mengisi bulan-bulan yang sudah lewat')}
+    <form id="fBulk">${monthRangeFields(ymOf(y, 1), defTo)}
+      <div class="field"><span>Unit <button type="button" class="btn sm ghost" id="bAllU" style="margin-left:6px">Pilih/lepas semua</button></span>
+        <div class="ucheck">${units.map(u => `<label class="check"><input type="checkbox" name="u" value="${esc(u)}" checked><span>${esc(u)}</span></label>`).join('')}</div></div>
+      <div class="card small" id="bulkInfo"></div>
+      <div class="hint">Hanya sel <b>merah (belum dicek)</b> yang diisi. Sel kuning/hijau dari pengecekan sungguhan tidak diubah.</div>
+      <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Tandai FIX</button></div>
+    </form>`, root => {
+    const f = $('#fBulk', root);
+    const plan = () => {
+      const us = $$('[name=u]', root).filter(i => i.checked).map(i => i.value);
+      const ms = monthsBetween(f.dari.value, f.sampai.value).filter(m => m < today().slice(0, 7));
+      const todo = []; us.forEach(u => ms.forEach(m => { if (statusUnit(u, m).st === 'belum') todo.push([u, m]); }));
+      $('#bulkInfo', root).innerHTML = `<b>${todo.length}</b> sel akan ditandai FIX (${us.length} unit × ${ms.length} bulan).`;
+      return todo;
+    };
+    f.oninput = plan; f.onchange = plan; plan();
+    $('#bAllU', root).onclick = () => { const all = $$('[name=u]', root); const on = !all.every(i => i.checked); all.forEach(i => { i.checked = on; }); plan(); };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const todo = plan();
+      if (!todo.length) return toast('Tidak ada sel yang perlu diisi');
+      for (const [u, m] of todo) await Store.put('cek', { unit: u, periode: m, indikator: '', catatan: 'Diisi lewat Fix Unit (massal)', status: 'fix', fixAt: '', backfill: true });
+      closeModal(); toast(`${todo.length} sel ditandai FIX`); render();
+    };
+  }, { wide: true });
+}
+function pasteModal(title, help, parse, apply) {
+  openModal(`${sheetHead(title, 'Salin tabel dari Excel / Google Sheets, lalu tempel di sini')}
+    <div class="grid2"><label class="field"><span>Tahun data</span><input type="number" class="input" id="pYear" value="${UI.fuYear}" min="2020" max="2100"></label></div>
+    <label class="field"><span>Tempel di sini (Ctrl+V)</span><textarea class="input mono" id="pText" rows="9" placeholder="${esc(help)}"></textarea></label>
+    <div class="hint">Sel bulan yang terisi (v, ✓, 1, ok, tanggal, dll) dianggap <b>sudah</b>. Sel kosong, "-", atau "0" dianggap belum. Data yang sudah ada tidak dihapus.</div>
+    <div class="card small" id="pInfo" style="margin-top:12px">Belum ada data ditempel.</div>
+    <div class="sheet-foot"><span class="grow"></span><button class="btn" data-close>Batal</button><button class="btn pri" id="pGo" disabled>Impor</button></div>`, root => {
+    let res = null;
+    const run = () => {
+      const txt = $('#pText', root).value, y = Number($('#pYear', root).value);
+      if (!txt.trim()) { res = null; $('#pInfo', root).textContent = 'Belum ada data ditempel.'; $('#pGo', root).disabled = true; return; }
+      res = parse(txt, y);
+      $('#pInfo', root).innerHTML = res.info;
+      $('#pGo', root).disabled = !res.todo.length;
+    };
+    $('#pText', root).oninput = run; $('#pYear', root).oninput = run;
+    $('#pGo', root).onclick = async () => { if (!res) return; await apply(res.todo); closeModal(); toast(`${res.todo.length} sel diimpor`); render(); };
+  }, { wide: true });
+}
+const splitRows = txt => txt.replace(/\r/g, '').split('\n').filter(l => l.trim()).map(l => l.split('\t'));
+function fuPaste() {
+  pasteModal('Tempel Fix Unit dari Excel', 'Contoh baris:  IGD ⇥ v ⇥ v ⇥ v ⇥ …  (kolom Unit + 12 kolom bulan)', (txt, y) => {
+    const units = unitCekList(); const map = {}; units.forEach(u => { map[normUnit(u)] = u; });
+    const todo = [], unknown = []; let rowsOk = 0, skip = 0;
+    for (const cells of splitRows(txt)) {
+      const i = cells.findIndex(c => map[normUnit(c)]);
+      if (i < 0) { const t = cells.find(c => c.trim()); if (t && !/^(unit|bulan|pengecekan|\d+)$/i.test(t.trim())) unknown.push(t.trim()); continue; }
+      rowsOk++;
+      const u = map[normUnit(cells[i])];
+      cells.slice(i + 1, i + 13).forEach((val, k) => {
+        if (!isMark(val)) return;
+        const m = ymOf(y, k + 1);
+        if (m >= today().slice(0, 7) || statusUnit(u, m).st !== 'belum') { skip++; return; }
+        todo.push([u, m]);
+      });
+    }
+    return { todo, info: `<b>${rowsOk}</b> unit dikenali · <b>${todo.length}</b> sel akan ditandai FIX${skip ? ` · ${skip} dilewati (sudah ada / belum waktunya)` : ''}${unknown.length ? `<br><span style="color:var(--bad)">Tidak dikenali: ${unknown.slice(0, 8).map(esc).join(', ')}${unknown.length > 8 ? '…' : ''}</span>` : ''}` };
+  }, async todo => { for (const [u, m] of todo) await Store.put('cek', { unit: u, periode: m, indikator: '', catatan: 'Diimpor dari Excel', status: 'fix', fixAt: '', backfill: true }); });
+}
+function kelolaUnit() {
+  const list = unitCekList();
+  openModal(`${sheetHead('Kelola daftar unit', 'Urutan di sini = urutan di tabel Fix Unit')}
+    <label class="field"><span>Satu unit per baris</span><textarea class="input" id="uList" rows="14">${esc(list.join('\n'))}</textarea></label>
+    <div class="hint">Penulisan nama boleh sedikit berbeda dengan yang diketik saat pengecekan (mis. "Bedah 2" = "Irna Bedah 2").</div>
+    <div class="sheet-foot"><button class="btn ghost" id="uReset">Kembalikan bawaan</button><span class="grow"></span><button class="btn" data-close>Batal</button><button class="btn pri" id="uSave">Simpan</button></div>`, root => {
+    $('#uReset', root).onclick = () => { $('#uList', root).value = DEFAULT_UNIT_CEK.join('\n'); };
+    $('#uSave', root).onclick = async () => {
+      const arr = [...new Set($('#uList', root).value.split('\n').map(s => s.trim()).filter(Boolean))];
+      if (!arr.length) return toast('Daftar unit kosong');
+      await Store.put('master', { ...Store.master, id: 'master', unitCek: arr });
+      closeModal(); toast('Daftar unit disimpan'); render();
+    };
+  });
+}
+
+// ---------------- FIX DATA ----------------
+function fdChildren(id) { return fixDataList().filter(i => i.p === id); }
+function viewFixData(v) {
+  const ym = UI.fdMonth;
+  const items = fixDataList();
+  const leaves = fixDataLeaves();
+  const done = leaves.filter(i => isReady(i.id, ym)).length;
+  v.innerHTML = `
+    <div class="datenav" style="margin-top:12px">
+      <button class="btn sm" data-fm="-1" aria-label="Bulan sebelumnya">${ICON.left}</button>
+      <div class="grow" style="text-align:center"><div class="h2">${UI.fdView === 'year' ? 'Fix Data ' + ym.slice(0, 4) : 'Data ' + fmtBulan(ym)}</div><div class="tiny">centang data yang sudah diproses / ready</div></div>
+      <button class="btn sm" data-fm="1" aria-label="Bulan berikutnya">${ICON.right}</button>
+    </div>
+    <div class="row wrap" style="margin:12px 0 0;gap:8px">
+      <button class="chip ${UI.fdView === 'list' ? 'on' : ''}" data-fv="list">Checklist bulanan</button>
+      <button class="chip ${UI.fdView === 'year' ? 'on' : ''}" data-fv="year">Tabel tahunan</button>
+    </div>
+    ${UI.fdView === 'list' ? `<div class="card" style="margin-top:12px">
+      <div class="row spread"><div><span class="big-num" style="font-size:28px">${done}</span><span class="muted"> / ${leaves.length} data ready</span></div><span class="b">${Math.round(done / (leaves.length || 1) * 100)}%</span></div>
+      <div class="progress ${done === leaves.length ? 'over' : ''}" style="margin-top:10px"><span style="width:${done / (leaves.length || 1) * 100}%"></span></div>
+    </div>` : ''}
+    <div class="row wrap" style="margin:12px 0 4px;gap:8px">
+      <button class="btn sm" id="fdBulk">✓ Tandai ready massal</button>
+      <button class="btn sm" id="fdPaste">${ICON.copy} Tempel dari Excel</button>
+      <button class="btn sm" id="fdCopy">${ICON.copy} Salin tabel</button>
+    </div>
+    <div id="fdBody"></div>`;
+  $$('[data-fm]', v).forEach(b => b.onclick = () => { UI.fdMonth = shiftYm(ym, UI.fdView === 'year' ? 12 * Number(b.dataset.fm) : Number(b.dataset.fm)); render(); });
+  $$('[data-fv]', v).forEach(b => b.onclick = () => { UI.fdView = b.dataset.fv; render(); });
+  $('#fdBulk', v).onclick = () => fdBulk();
+  $('#fdPaste', v).onclick = () => fdPaste();
+  $('#fdCopy', v).onclick = () => copyText(fdTsv(Number(ym.slice(0, 4))));
+  const body = $('#fdBody', v);
+  if (UI.fdView === 'year') return fdYear(body, Number(ym.slice(0, 4)));
+
+  let html = '', open = false;
+  items.forEach(it => {
+    if (it.t === 'g') {
+      const g = fdGroupLeaves(it.id);
+      html += `${open ? '</div>' : ''}<div class="section-title">${esc(it.nama)} <span class="tiny muted" style="font-weight:500">${g.filter(i => isReady(i.id, ym)).length}/${g.length}</span></div><div class="card flush fdlist">`;
+      open = true; return;
+    }
+    const kids = fdChildren(it.id);
+    if (it.p) { if (!UI.fdOpen[it.p]) return; html += fdRow(it, ym, true); return; }
+    if (kids.length) {
+      const n = kids.filter(k => isReady(k.id, ym)).length;
+      const st = n === kids.length ? 'on' : n ? 'part' : '';
+      html += `<div class="fdrow parent"><button class="cb ${st === 'on' ? 'on' : ''} ${st === 'part' ? 'part' : ''}" data-fdp="${esc(it.id)}" aria-label="Centang semua ${esc(it.nama)}">${st === 'on' ? ICON.check : st === 'part' ? '<i></i>' : ''}</button>
+        <button class="fdname" data-fdt="${esc(it.id)}"><span class="kode">${esc(it.kode || '')}</span> ${esc(it.nama)} <span class="badge ${st === 'on' ? 'ok' : st === 'part' ? 'warn' : ''}">${n}/${kids.length} unit</span> <span class="chev">${UI.fdOpen[it.id] ? '▾ tutup' : '▸ lihat unit'}</span></button></div>`;
+      return;
+    }
+    html += fdRow(it, ym, false);
+  });
+  body.innerHTML = html + (open ? '</div>' : '');
+  $$('[data-fdc]', body).forEach(b => b.onclick = async () => { await fdToggle(b.dataset.fdc, ym); render(); });
+  $$('[data-fdp]', body).forEach(b => b.onclick = async () => {
+    const kids = fdChildren(b.dataset.fdp); const all = kids.every(k => isReady(k.id, ym));
+    for (const k of kids) await fdSet(k.id, ym, !all);
+    render();
+  });
+  $$('[data-fdt]', body).forEach(b => b.onclick = () => { UI.fdOpen[b.dataset.fdt] = !UI.fdOpen[b.dataset.fdt]; render(); });
+}
+function fdGroupLeaves(gid) {
+  const l = fixDataList(); const i0 = l.findIndex(i => i.id === gid); const out = [];
+  for (let i = i0 + 1; i < l.length && l[i].t !== 'g'; i++) if (!l.some(j => j.p === l[i].id)) out.push(l[i]);
+  return out;
+}
+function fdRow(it, ym, child) {
+  const on = isReady(it.id, ym); const r = on ? Store.get('fixdata', fixDataId(it.id, ym)) : null;
+  return `<div class="fdrow ${child ? 'child' : ''} ${on ? 'done' : ''}"><button class="cb ${on ? 'on' : ''}" data-fdc="${esc(it.id)}" aria-label="${esc(it.nama)} ready">${on ? ICON.check : ''}</button>
+    <button class="fdname" data-fdc="${esc(it.id)}">${it.kode ? `<span class="kode">${esc(it.kode)}</span> ` : ''}${esc(it.nama)}${r && r.tanggal ? `<span class="tiny muted"> · ${fmtTglPendek(r.tanggal)}</span>` : ''}</button></div>`;
+}
+async function fdSet(itemId, ym, on) {
+  const id = fixDataId(itemId, ym); const cur = Store.data.fixdata.get(id);
+  if (on && (!cur || cur.deleted)) await Store.put('fixdata', { ...(cur || {}), id, deleted: 0, itemId, periode: ym, tanggal: today() });
+  if (!on && cur && !cur.deleted) await Store.del('fixdata', id);
+}
+async function fdToggle(itemId, ym) { await fdSet(itemId, ym, !isReady(itemId, ym)); }
+function fdYear(body, y) {
+  const items = fixDataList();
+  body.innerHTML = `<div class="tbl-wrap fu-wrap" style="margin-top:8px"><table class="fgrid-tbl fd-tbl">
+    <thead><tr><th class="u">Indikator</th>${BLN3.map(b => `<th>${b}</th>`).join('')}</tr></thead>
+    <tbody>${items.map(it => {
+      if (it.t === 'g') return `<tr class="grp"><th class="u" colspan="13">${esc(it.nama)}</th></tr>`;
+      const kids = fdChildren(it.id);
+      return `<tr class="${it.p ? 'child' : ''}"><th class="u" scope="row" title="${esc(it.nama)}">${it.kode ? `<b>${esc(it.kode)}</b> ` : ''}${esc(it.nama)}</th>${BLN3.map((b, i) => {
+        const ym = ymOf(y, i + 1);
+        if (kids.length) { const n = kids.filter(k => isReady(k.id, ym)).length; const st = n === kids.length ? 'fix' : n ? 'proses' : 'kosong';
+          return `<td><button class="stc ${st} frac" data-fyp="${esc(it.id)}" data-ym="${ym}" title="${n}/${kids.length} unit">${n ? `${n}/${kids.length}` : ''}</button></td>`; }
+        const on = isReady(it.id, ym);
+        return `<td><button class="stc ${on ? 'fix' : 'kosong'}" data-fyc="${esc(it.id)}" data-ym="${ym}" aria-label="${esc(it.nama)} ${b}: ${on ? 'ready' : 'belum'}">${on ? ST_ICON.fix : ''}</button></td>`;
+      }).join('')}</tr>`;
+    }).join('')}</tbody></table></div>`;
+  $$('[data-fyc]', body).forEach(b => b.onclick = async () => { await fdToggle(b.dataset.fyc, b.dataset.ym); render(); });
+  $$('[data-fyp]', body).forEach(b => b.onclick = async () => {
+    const kids = fdChildren(b.dataset.fyp); const all = kids.every(k => isReady(k.id, b.dataset.ym));
+    for (const k of kids) await fdSet(k.id, b.dataset.ym, !all); render();
+  });
+}
+function fdTsv(y) {
+  const rows = [['INDIKATOR', '', ...BLN3.map((_, i) => i + 1)].join('\t')];
+  fixDataList().forEach(it => {
+    if (it.t === 'g') { rows.push(it.nama); return; }
+    const kids = fdChildren(it.id);
+    rows.push([it.kode || '', it.nama, ...BLN3.map((_, i) => { const ym = ymOf(y, i + 1); const ok = kids.length ? kids.every(k => isReady(k.id, ym)) : isReady(it.id, ym); return ok ? '✓' : ''; })].join('\t'));
+  });
+  return rows.join('\n');
+}
+function fdBulk() {
+  const y = Number(UI.fdMonth.slice(0, 4));
+  const defTo = shiftYm(prevMonth(), -1);
+  const groups = fixDataList().filter(i => i.t === 'g');
+  openModal(`${sheetHead('Tandai ready massal', 'Untuk mengisi bulan-bulan yang sudah lewat')}
+    <form id="fdB">${monthRangeFields(ymOf(y, 1), defTo < ymOf(y, 1) ? ymOf(y, 1) : defTo)}
+      <div class="field"><span>Kelompok indikator</span>${groups.map(g => `<label class="check"><input type="checkbox" name="g" value="${esc(g.id)}" checked><span>${esc(g.nama)} (${fdGroupLeaves(g.id).length} data)</span></label>`).join('')}</div>
+      <div class="card small" id="fdInfo"></div>
+      <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Tandai ready</button></div>
+    </form>`, root => {
+    const f = $('#fdB', root);
+    const plan = () => {
+      const gs = $$('[name=g]', root).filter(i => i.checked).map(i => i.value);
+      const ms = monthsBetween(f.dari.value, f.sampai.value);
+      const its = gs.flatMap(fdGroupLeaves); const todo = [];
+      its.forEach(it => ms.forEach(m => { if (!isReady(it.id, m)) todo.push([it.id, m]); }));
+      $('#fdInfo', root).innerHTML = `<b>${todo.length}</b> centang akan ditambahkan (${its.length} data × ${ms.length} bulan).`;
+      return todo;
+    };
+    f.oninput = plan; f.onchange = plan; plan();
+    f.onsubmit = async e => {
+      e.preventDefault(); const todo = plan();
+      if (!todo.length) return toast('Semua sudah tercentang');
+      for (const [id, m] of todo) await fdSet(id, m, true);
+      closeModal(); toast(`${todo.length} data ditandai ready`); render();
+    };
+  });
+}
+function fdPaste() {
+  pasteModal('Tempel Fix Data dari Excel', 'Salin kolom A sampai N dari form cek data (kode, nama, bulan 1–12)', (txt, y) => {
+    const items = fixDataList().filter(i => i.t !== 'g');
+    const nk = s => String(s || '').toLowerCase().replace(/["“”']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    let ptr = 0, rowsOk = 0; const todo = [], seen = new Set(), unknown = [];
+    for (const cells of splitRows(txt)) {
+      const code = (cells[0] || '').trim(), name = (cells[1] || '').trim();
+      if (!code && !name) continue;
+      let idx = -1;
+      for (let i = ptr; i < items.length && idx < 0; i++) {
+        const it = items[i];
+        if (code && it.kode && nk(it.kode) === nk(code)) idx = i;
+        else if (!code && !it.kode && nk(it.nama) === nk(name)) idx = i;
+      }
+      if (idx < 0) { if (!/^(indikator|ikt ksm|\d+)?$/i.test(nk(code || name)) && !/^\d+$/.test(code)) unknown.push(code || name); continue; }
+      ptr = idx + 1; rowsOk++;
+      const it = items[idx];
+      const targets = fdChildren(it.id).length ? fdChildren(it.id) : [it];
+      cells.slice(2, 14).forEach((val, k) => {
+        if (!isMark(val)) return;
+        const m = ymOf(y, k + 1);
+        targets.forEach(t => { const key = t.id + '|' + m; if (!seen.has(key) && !isReady(t.id, m)) { seen.add(key); todo.push([t.id, m]); } });
+      });
+    }
+    return { todo, info: `<b>${rowsOk}</b> baris dikenali · <b>${todo.length}</b> centang akan ditambahkan${unknown.length ? `<br><span style="color:var(--bad)">Tidak dikenali: ${unknown.slice(0, 8).map(esc).join(', ')}${unknown.length > 8 ? '…' : ''}</span>` : ''}` };
+  }, async todo => { for (const [id, m] of todo) await fdSet(id, m, true); });
 }
 
 // =====================================================================
