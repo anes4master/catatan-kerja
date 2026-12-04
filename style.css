@@ -380,6 +380,50 @@ table.tbl { border-collapse: collapse; font-size: 12.5px; width: max-content; mi
 .dchip .d { white-space: nowrap; }
 .lcard .dchip .d { font-size: 17px; }
 
+/* ---------- Cek Data: tab, Fix Unit, Fix Data ---------- */
+:root { --st-fix: #6cc79a; --st-proses: #f7d36b; --st-belum: #f08b7b; --st-nanti: #ece4d8; }
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--card); border: var(--bw) solid var(--ink); border-radius: 999px; box-shadow: var(--sh); }
+.seg button { border: 0; background: transparent; border-radius: 999px; padding: 9px 6px; font-weight: 600; font-size: 14px; cursor: pointer; min-height: 40px; }
+.seg button.on { background: var(--mint); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.seg button:focus-visible { outline: 3px solid var(--mint-d); outline-offset: 2px; }
+.stp { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 2px 9px 2px 5px; border: 1.2px solid var(--ink); border-radius: 99px; }
+.stp svg { width: 14px; height: 14px; stroke-width: 2.6; }
+.stp.fix { background: var(--st-fix); } .stp.proses { background: var(--st-proses); } .stp.belum { background: var(--st-belum); }
+.stackbar { display: flex; height: 14px; border: var(--bw) solid var(--ink); border-radius: 99px; overflow: hidden; margin-top: 10px; background: var(--st-nanti); }
+.stackbar span { display: block; height: 100%; }
+.stackbar .fix { background: var(--st-fix); } .stackbar .proses { background: var(--st-proses); } .stackbar .belum { background: var(--st-belum); }
+.fu-wrap { max-height: 72vh; }
+table.fgrid-tbl { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: 100%; }
+.fgrid-tbl th, .fgrid-tbl td { padding: 4px 3px; text-align: center; border-bottom: 1px solid #2b26221a; }
+.fgrid-tbl thead th { position: sticky; top: 0; z-index: 2; background: var(--peach-2); font-weight: 600; font-size: 11.5px; border-bottom: var(--bw) solid var(--ink); }
+.fgrid-tbl th.u { text-align: left; position: sticky; left: 0; z-index: 1; background: var(--card); font-weight: 600; min-width: 130px; max-width: 220px; padding-left: 12px; border-right: 1px solid #2b262233; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fgrid-tbl thead th.u { z-index: 3; background: var(--peach-2); }
+.fd-tbl th.u { font-weight: 500; max-width: 260px; }
+.fd-tbl tr.child th.u { padding-left: 26px; color: var(--muted); }
+.fd-tbl tr.grp th.u { background: var(--sky-2); font-weight: 700; position: static; }
+.stc { width: 30px; height: 30px; border-radius: 50%; border: 1.3px solid var(--ink); display: inline-grid; place-items: center; cursor: pointer; padding: 0; background: var(--st-nanti); font-size: 9.5px; font-weight: 700; color: var(--ink); }
+.stc svg { width: 15px; height: 15px; stroke-width: 2.8; }
+.stc.fix { background: var(--st-fix); } .stc.proses { background: var(--st-proses); } .stc.belum { background: var(--st-belum); }
+.stc.nanti { border-style: dashed; border-color: #2b262266; color: #2b262288; cursor: default; }
+.stc.kosong { background: #fff; border-color: #2b262255; }
+.stc.bf { box-shadow: inset 0 0 0 2.5px #ffffffaa; }
+.stc:hover:not(.nanti) { transform: scale(1.08); }
+.stc.frac { width: 34px; border-radius: 10px; }
+.legend i.lg-fix { background: var(--st-fix); } .legend i.lg-proses { background: var(--st-proses); } .legend i.lg-belum { background: var(--st-belum); } .legend i.lg-nanti { background: var(--st-nanti); border-style: dashed; }
+.ucheck { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 12px; }
+.ucheck .check { padding: 5px 0; }
+.fdrow { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-top: 1px solid #2b262222; }
+.fdlist > .fdrow:first-child { border-top: 0; }
+.fdrow.child { padding-left: 42px; background: #2b262205; }
+.fdrow.parent { background: var(--peach-2); }
+.fdrow.done .fdname { color: var(--muted); }
+.fdname { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 4px 0; cursor: pointer; font-size: 14px; line-height: 1.35; }
+.fdname .kode { font-weight: 700; font-size: 12.5px; }
+.fdname .chev { float: right; font-size: 12px; font-weight: 600; color: var(--muted); }
+.cb.part { background: var(--st-proses); }
+.cb.part i { width: 10px; height: 2.5px; background: var(--ink); border-radius: 2px; display: block; }
+textarea.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; white-space: pre; }
+
 /* ---------- Foto bukti ---------- */
 .fgrid { display: flex; flex-wrap: wrap; gap: 10px; }
 .fgrid:empty { display: none; }
