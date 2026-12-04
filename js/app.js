@@ -22,6 +22,8 @@ const ICON = {
   right: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>',
   dl: '<svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
   sheet: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
@@ -120,6 +122,7 @@ function renderSync() {
     const t = Store.meta.lastSyncAt;
     txt = t ? `Tersinkron ${new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : 'Terhubung';
   }
+  if (Store.blobs.size) txt += ` · ${Store.blobs.size} foto menunggu upload`;
   el.className = 'sync-pill ' + cls; el.textContent = txt;
   el.title = Sync.error || '';
 }
@@ -360,6 +363,89 @@ function viewBeranda(v) {
   bindLapor(v, thisMonth());
 }
 
+// ---------- Foto bukti ----------
+async function compressImage(file, max = 1600, q = 0.75) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('File bukan gambar')); i.src = url; });
+    const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  } finally { URL.revokeObjectURL(url); }
+}
+function fotoSrc(f) {
+  if (f.dataUrl) return f.dataUrl;
+  if (f.driveId) return `https://drive.google.com/thumbnail?id=${encodeURIComponent(f.driveId)}&sz=w600`;
+  const b = Store.blobs.get(f.id); return b ? b.dataUrl : '';
+}
+function fotoThumbs(list, removable = false) {
+  return (list || []).map(f => `<div class="fthumb" data-fid="${f.id}">
+    <button type="button" class="fimg" data-view="${f.id}" aria-label="Lihat foto"><img src="${esc(fotoSrc(f))}" alt="Bukti foto" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fph',textContent:'📷'}))"></button>
+    ${f.driveId ? '' : '<span class="fpend" title="Menunggu upload">⏳</span>'}
+    ${removable ? `<button type="button" class="fdel" data-fdel="${f.id}" aria-label="Hapus foto">${ICON.x}</button>` : ''}
+  </div>`).join('');
+}
+function openLightbox(f) {
+  let lb = $('#lightbox');
+  if (!lb) { lb = document.createElement('div'); lb.id = 'lightbox'; lb.className = 'lightbox'; document.body.appendChild(lb); }
+  const big = f.driveId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(f.driveId)}&sz=w1600` : fotoSrc(f);
+  lb.innerHTML = `<div class="lb-inner"><img src="${esc(big)}" alt="Bukti foto"><div class="row" style="justify-content:center;margin-top:12px">
+    ${f.url ? `<a class="btn sm" href="${esc(f.url)}" target="_blank" rel="noopener">Buka di Google Drive ↗</a>` : '<span class="badge warn">Belum terupload</span>'}
+    <button class="btn sm" id="lbClose">Tutup</button></div></div>`;
+  lb.hidden = false;
+  const close = () => { lb.hidden = true; lb.innerHTML = ''; };
+  lb.onclick = e => { if (e.target === lb || e.target.id === 'lbClose') close(); };
+}
+/** Pemilih foto di dalam form. Mengembalikan controller dengan finalize(table, recId, nameBase, folderYm). */
+function fotoPicker(root, existing) {
+  const st = { list: (existing || []).map(f => ({ ...f })), removed: [] };
+  const box = $('.fpick', root);
+  const draw = () => {
+    $('.fgrid', box).innerHTML = fotoThumbs(st.list, true);
+    $('.fcount', box).textContent = st.list.length ? `${st.list.length} foto` : '';
+    $$('[data-view]', box).forEach(b => b.onclick = () => openLightbox(st.list.find(f => f.id === b.dataset.view)));
+    $$('[data-fdel]', box).forEach(b => b.onclick = () => {
+      const i = st.list.findIndex(f => f.id === b.dataset.fdel);
+      if (i >= 0) { const [f] = st.list.splice(i, 1); if (f.driveId) st.removed.push(f); }
+      draw();
+    });
+  };
+  $('input[type=file]', box).onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) { toast('Hanya file gambar'); continue; }
+      try { st.list.push({ id: uid(), dataUrl: await compressImage(file), status: 'pending', isNew: true }); draw(); }
+      catch (err) { toast('Gagal membaca foto: ' + err.message); }
+    }
+  };
+  draw();
+  return {
+    /** Siapkan array foto untuk disimpan di record; blob baru disimpan setelah record tersimpan. */
+    build(nameBase) {
+      let n = 0;
+      return st.list.map(f => {
+        n++;
+        if (!f.isNew) { const { dataUrl, isNew, ...rest } = f; return rest; }
+        f.name = `${nameBase}_${n}.jpg`.replace(/\s+/g, '_').replace(/[^\w.\-]/g, '');
+        return { id: f.id, name: f.name, status: 'pending', createdAt: Date.now() };
+      });
+    },
+    async commit(table, recId, folderYm) {
+      for (const f of st.list.filter(x => x.isNew)) await Store.addBlob({ id: f.id, table, recId, name: f.name, folder: folderYm, dataUrl: f.dataUrl, createdAt: Date.now() });
+      for (const f of st.removed) if (navigator.onLine && Sync.configured()) Sync.call({ action: 'trash', fileId: f.driveId }).catch(() => {});
+      if (st.list.some(x => x.isNew)) Uploader.run();
+    },
+  };
+}
+const FOTO_FIELD = `<div class="field fpick"><span>Bukti foto (opsional) <em class="fcount tiny muted" style="font-style:normal;font-weight:500"></em></span>
+  <div class="fgrid"></div>
+  <label class="btn sm" style="margin-top:8px;cursor:pointer">📷 Tambah foto<input type="file" accept="image/*" multiple hidden></label>
+  <div class="hint">Dari kamera atau galeri. Foto dikecilkan otomatis lalu disimpan ke Google Drive.</div></div>`;
+const fotoSlug = s => String(s || '').normalize('NFKD').replace(/[^\w\s-]/g, '').trim().slice(0, 40);
+
 // =====================================================================
 // LOG HARIAN
 // =====================================================================
@@ -418,6 +504,7 @@ function viewLog(v) {
           <div class="row wrap" style="gap:6px;margin-top:5px">
             <span class="badge pri">${fmtMenit(l.durasi)} · ${fmtNum(rawPoin(l.durasi, k))} poin</span>
             ${l.unit ? `<span class="badge">${esc(l.unit)}</span>` : ''}
+            ${l.foto && l.foto.length ? `<span class="badge">📷 ${l.foto.length}</span>` : ''}
             ${ra ? '' : '<span class="badge warn">Rencana aksi belum dipilih</span>'}
           </div>
         </div></div>`;
@@ -507,6 +594,7 @@ function formLog(rec, presetDate) {
         <div class="sug" id="sug"></div></label>
       <label class="field" id="rapatBox" hidden><span>Notulen / hasil rapat (opsional)</span><textarea class="input" name="notulen" rows="4" placeholder="Poin penting, keputusan, tindak lanjut…">${esc(r.notulen || '')}</textarea>
         <div class="hint">Masuk ke daftar rapat di menu Laporan.</div></label>
+      ${FOTO_FIELD}
       <div class="sheet-foot">
         ${isNew ? '' : `<button type="button" class="btn bad" id="bDel">Hapus</button><button type="button" class="btn" id="bDup">Duplikat</button>`}
         <span class="grow"></span>
@@ -515,6 +603,7 @@ function formLog(rec, presetDate) {
       </div>
     </form>`, root => {
     const f = $('#fLog', root);
+    const fp = fotoPicker(root, r.foto);
     const upd = () => {
       const k = katById(f.kategoriId.value);
       const m = Number(f.durasi.value) || 0;
@@ -553,7 +642,12 @@ function formLog(rec, presetDate) {
         kategoriId: f.kategoriId.value, raId: f.raId.value, unit: f.unit.value.trim(), uraian: f.uraian.value.trim(),
         notulen: rapatKatIds().includes(f.kategoriId.value) ? f.notulen.value.trim() : (r.notulen || ''),
       };
+      if (!out.id) out.id = uid();
+      const kk = katById(out.kategoriId);
+      out.foto = fp.build(`${out.tanggal}_Log_${fotoSlug(out.uraian || (kk && kk.nama))}`);
+      if (!out.foto.length) delete out.foto;
       await Store.put('log', out);
+      await fp.commit('log', out.id, out.tanggal.slice(0, 7));
       closeModal(); toast('Kegiatan tersimpan');
       if (route() === 'log') UI.logDate = out.tanggal;
       render();
@@ -700,6 +794,71 @@ function temuanTeks(c, info, list) {
   return `*${c.unit}${c.periode ? ' — Data ' + fmtBulan(c.periode) : ''}${c.indikator ? ' (' + c.indikator + ')' : ''}*\nSheet yang perlu diperbaiki:\n\n${parts.join('\n\n')}\n\nMohon dibantu perbaikannya. Terima kasih.`;
 }
 
+/** Ubah pengecekan yang sudah tersimpan: tanggal, jam/durasi, catatan, dan temuan yang ditemukan di pengecekan itu. */
+function formEditPutaran(putId) {
+  const p = Store.get('putaran', putId);
+  if (!p) return;
+  const c = Store.get('cek', p.cekId);
+  const lg = p.logId ? Store.get('log', p.logId) : null;
+  const found = Store.all('temuan').filter(t => t.cekId === p.cekId && t.putaranDitemukan === p.ke);
+  const k08 = katById('k08') ? 'k08' : '';
+  openModal(`
+    ${sheetHead(`Ubah pengecekan ${p.ke}`, `${c.unit} · data ${c.periode ? fmtBulan(c.periode) : ''}`)}
+    <form id="fEp" autocomplete="off">
+      <div class="cols2"><div>
+      <div class="grid3">
+        <label class="field"><span>Tanggal</span><input type="date" class="input" name="tanggal" value="${esc(p.tanggal)}" required></label>
+        <label class="field"><span>Mulai</span><input type="time" class="input" name="mulai" value="${esc(lg ? lg.mulai || '' : '')}"></label>
+        <label class="field"><span>Selesai</span><input type="time" class="input" name="selesai" value="${esc(lg ? lg.selesai || '' : '')}"></label>
+      </div>
+      <label class="field"><span>Durasi (menit)</span><input type="number" class="input" name="durasi" min="1" value="${esc(p.durasi || '')}">${JAM_HINT}</label>
+      <label class="field"><span>Catatan (opsional)</span><input class="input" name="catatan" value="${esc(p.catatan || '')}"></label>
+      ${found.length ? `<div class="section-title">Temuan di pengecekan ${p.ke}</div>
+      <div class="trow thead"><span>No</span><span>Nama sheet</span><span>Masalah / yang perlu diperbaiki</span><span></span></div>
+      ${found.map((t, i) => `<div class="trow" data-tid="${t.id}"><span class="tno">${i + 1}</span><input class="input" data-k="sheet" value="${esc(t.sheet || '')}"><input class="input" data-k="masalah" value="${esc(t.masalah || '')}"><span></span></div>`).join('')}
+      <div class="hint">Untuk menambah atau menghapus temuan, hapus pengecekan terakhir lalu catat ulang.</div>` : ''}
+      </div><div>
+      <div class="card">
+        ${lg ? `<div class="b">Tercatat di Log Harian</div>
+          <div class="small muted" style="margin:4px 0 10px">Tanggal, jam & durasi log ikut diperbarui.</div>
+          <label class="field" style="margin-bottom:0"><span>Rincian kegiatan di log</span><textarea class="input" name="uraian" rows="4">${esc(lg.uraian || '')}</textarea></label>`
+          : `<label class="check" style="padding-top:0"><input type="checkbox" name="toLog"><span><b>Catat ke Log Harian</b><br><span class="small muted">Pengecekan ini belum tercatat di log.</span></span></label>
+          <div id="epLog" style="display:none">
+            <label class="field"><span>Kegiatan utama</span><select class="input" name="kategoriId">${katOptions(k08)}</select></label>
+            <label class="field" style="margin-bottom:0"><span>Rincian kegiatan</span><textarea class="input" name="uraian" rows="3">${esc(`Melakukan pengecekan${p.ke > 1 ? ' perbaikan' : ''} data unit ${c.unit} periode ${c.periode ? fmtBulan(c.periode) : ''}${p.ke > 1 ? ` (pengecekan ke-${p.ke})` : ''}`)}</textarea></label>
+          </div>`}
+      </div>
+      </div></div>
+      <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Simpan perubahan</button></div>
+    </form>`, root => {
+    const f = $('#fEp', root);
+    bindJamDurasi(root, f);
+    if (f.toLog) f.toLog.onchange = () => { $('#epLog', root).style.display = f.toLog.checked ? '' : 'none'; };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const dur = Math.round(Number(f.durasi.value) || 0);
+      if ((lg || (f.toLog && f.toLog.checked)) && !(dur > 0)) return toast('Isi durasi lebih dari 0 menit');
+      let logId = p.logId || '';
+      if (lg) {
+        await Store.put('log', { ...lg, tanggal: f.tanggal.value, mulai: f.mulai.value, selesai: f.selesai.value, durasi: dur, uraian: f.uraian.value.trim() });
+      } else if (f.toLog && f.toLog.checked) {
+        if (!f.kategoriId.value) return toast('Pilih kegiatan utama');
+        const k = katById(f.kategoriId.value);
+        const n = await Store.put('log', { tanggal: f.tanggal.value, mulai: f.mulai.value, selesai: f.selesai.value, durasi: dur, kategoriId: f.kategoriId.value, raId: (k && k.ra) || '', unit: c.unit, uraian: f.uraian.value.trim(), sumber: 'cek', cekId: c.id });
+        logId = n.id;
+      }
+      await Store.put('putaran', { ...p, tanggal: f.tanggal.value, durasi: dur, catatan: f.catatan.value.trim(), logId });
+      for (const row of $$('[data-tid]', root)) {
+        const t = Store.get('temuan', row.dataset.tid);
+        const sheet = $('[data-k=sheet]', row).value.trim(), masalah = $('[data-k=masalah]', row).value.trim();
+        if (t && (t.sheet !== sheet || (t.masalah || '') !== masalah)) await Store.put('temuan', { ...t, sheet, masalah });
+      }
+      if (c.status === 'fix' && c.fixAt && p.ke === Store.all('putaran').filter(x => x.cekId === c.id).length) await Store.put('cek', { ...c, fixAt: f.tanggal.value });
+      closeModal(); toast('Pengecekan diperbarui'); render(); cekDetail(c.id);
+    };
+  }, { wide: true });
+}
+
 function cekDetail(id) {
   const c = Store.get('cek', id);
   if (!c) return;
@@ -730,7 +889,7 @@ function cekDetail(id) {
       const found = info.tem.filter(t => t.putaranDitemukan === p.ke);
       const fixed = info.tem.filter(t => t.putaranSelesai === p.ke);
       return `<div class="tl-item ${p.hasil === 'ok' ? 'ok' : ''}">
-        <div class="row spread"><div class="b">Pengecekan ${p.ke}</div><button class="btn sm ghost" data-delput="${p.id}">Hapus</button></div>
+        <div class="row spread"><div class="b">Pengecekan ${p.ke}</div><div class="row" style="gap:4px"><button class="icon-btn ib" data-editput="${p.id}" title="Ubah pengecekan ${p.ke}" aria-label="Ubah pengecekan ${p.ke}">${ICON.edit}</button><button class="icon-btn ib bad" data-delput="${p.id}" title="Hapus pengecekan ${p.ke}" aria-label="Hapus pengecekan ${p.ke}">${ICON.trash}</button></div></div>
         <div class="small muted">${fmtTgl(p.tanggal)}${p.durasi ? ' · ' + fmtMenit(p.durasi) : ''}</div>
         <div class="small" style="margin-top:4px">${p.hasil === 'ok' ? '✅ Data OK' : '🔧 Perlu perbaikan'}${fixed.length ? ` · ${fixed.length} perbaikan diterima` : ''}${found.length ? ` · ${found.length} temuan baru` : ''}</div>
         ${found.length ? `<div class="tiny muted">Temuan: ${found.map(t => esc(t.sheet)).join(', ')}</div>` : ''}
@@ -750,6 +909,7 @@ function cekDetail(id) {
     $$('[data-copyg]', root).forEach(b => b.onclick = () => copyText(temuanTeks(c, info, info.open.filter(t => t.putaranDitemukan === Number(b.dataset.copyg)))));
     if ($('#bFix', root)) $('#bFix', root).onclick = async () => { await Store.put('cek', { ...c, status: 'fix', fixAt: today() }); toast('Data unit ditandai FIX'); render(); cekDetail(c.id); };
     if ($('#bReopen', root)) $('#bReopen', root).onclick = async () => { await Store.put('cek', { ...c, status: 'proses', fixAt: '' }); render(); cekDetail(c.id); };
+    $$('[data-editput]', root).forEach(b => b.onclick = () => { closeModal(); formEditPutaran(b.dataset.editput); });
     $$('[data-delput]', root).forEach(b => b.onclick = async () => {
       const p = Store.get('putaran', b.dataset.delput);
       const isLast = p.ke === info.put.length;
@@ -1062,7 +1222,7 @@ function laporCard(x) {
       <div class="t">${x.p.no ? x.p.no + '. ' : ''}${esc(x.p.nama)}</div>
       <div class="small muted">${esc(x.j.label)}</div>
       <div class="row wrap" style="gap:6px;margin-top:5px">
-        <span class="badge ${badge}">${x.text}</span>
+        <span class="badge ${badge}">${x.text}</span>${x.rec && x.rec.foto && x.rec.foto.length ? `<span class="badge">📷 ${x.rec.foto.length}</span>` : ''}
         ${x.p.link ? `<a class="badge linkb" href="${esc(x.p.link)}" target="_blank" rel="noopener" data-stop>↗ ${esc(linkLabel(x.p))}</a>` : `<span class="badge muted-b" title="Isi link di Kelola daftar">${x.p.linkLabel ? '📄 ' + esc(x.p.linkLabel) : 'Belum ada link'}</span>`}
       </div>
     </div>
@@ -1120,7 +1280,16 @@ function formLapor(p, vm, after) {
         ${x.rec.catatan ? `<div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(x.rec.catatan)}</div>` : ''}
         ${lg ? `<div class="tiny muted" style="margin-top:6px">Tercatat di Log Harian: ${esc(lg.uraian)}</div>` : ''}</div>
       ${p.link ? `<a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener" style="margin-top:14px">↗ ${esc(linkLabel(p))}</a>` : ''}
-      <div class="sheet-foot"><button class="btn bad" id="bUndo">Batalkan status</button><span class="grow"></span><button class="btn" data-close>Tutup</button></div>`, root => {
+      <div style="margin-top:16px">${FOTO_FIELD}</div>
+      <div class="sheet-foot"><button class="btn bad" id="bUndo">Batalkan status</button><span class="grow"></span><button class="btn" data-close>Tutup</button><button class="btn pri" id="bSaveFoto">Simpan foto</button></div>`, root => {
+      const fp = fotoPicker(root, x.rec.foto);
+      $('#bSaveFoto', root).onclick = async () => {
+        const cur = Store.get('lapor', x.id);
+        const foto = fp.build(`${cur.tanggal}_Pelaporan_${fotoSlug(p.nama)}_${x.j.periode}`);
+        await Store.put('lapor', { ...cur, foto });
+        await fp.commit('lapor', x.id, cur.tanggal.slice(0, 7));
+        closeModal(); toast('Foto bukti disimpan'); render(); after && after();
+      };
       $('#bUndo', root).onclick = async () => {
         if (!confirm('Batalkan status sudah lapor? (Log harian yang sudah tercatat tidak ikut terhapus)')) return;
         await Store.del('lapor', x.id); closeModal(); toast('Status dibatalkan'); render(); after && after();
@@ -1133,6 +1302,7 @@ function formLapor(p, vm, after) {
       ${p.link ? `<a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener" style="margin-bottom:14px">↗ Buka ${esc(linkLabel(p))}</a>` : ''}
       <label class="field"><span>Tanggal dilaporkan</span><input type="date" class="input" name="tanggal" value="${today()}" required></label>
       <label class="field"><span>Catatan (opsional)</span><textarea class="input" name="catatan" rows="2" placeholder="mis. capaian 92%, sudah konfirmasi ke PIC"></textarea></label>
+      ${FOTO_FIELD}
       <div class="card">
         <label class="check" style="padding-top:0"><input type="checkbox" name="toLog" ${k05 ? 'checked' : ''}><span><b>Catat juga ke Log Harian</b></span></label>
         <div id="lapLog">
@@ -1146,6 +1316,7 @@ function formLapor(p, vm, after) {
       <div class="sheet-foot"><span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Simpan</button></div>
     </form>`, root => {
     const f = $('#fLap', root);
+    const fp = fotoPicker(root, []);
     const tog = () => { $('#lapLog', root).style.display = f.toLog.checked ? '' : 'none'; };
     f.toLog.onchange = tog; tog();
     f.onsubmit = async e => {
@@ -1160,7 +1331,9 @@ function formLapor(p, vm, after) {
         logId = lg.id;
       }
       const prev = Store.data.lapor.get(x.id);
-      await Store.put('lapor', { ...(prev || {}), id: x.id, deleted: 0, pelaporanId: p.id, periode: x.j.periode, tanggal: f.tanggal.value, catatan: f.catatan.value.trim(), logId });
+      const foto = fp.build(`${f.tanggal.value}_Pelaporan_${fotoSlug(p.nama)}_${x.j.periode}`);
+      await Store.put('lapor', { ...(prev || {}), id: x.id, deleted: 0, pelaporanId: p.id, periode: x.j.periode, tanggal: f.tanggal.value, catatan: f.catatan.value.trim(), logId, foto });
+      await fp.commit('lapor', x.id, f.tanggal.value.slice(0, 7));
       closeModal(); toast(`${p.nama} ditandai sudah lapor ✓`); render(); after && after();
     };
   });
@@ -1484,15 +1657,15 @@ function exportBulanan(ym) {
 
   // ---- Sheet 3: Log Detail ----
   const lg = wb.addSheet('Log Detail');
-  const H3 = ['Tanggal', 'Mulai', 'Selesai', 'Menit', 'No', 'Kegiatan Utama', 'Poin (mentah)', 'Rencana Aksi', 'Unit', 'Rincian Kegiatan'];
+  const H3 = ['Tanggal', 'Mulai', 'Selesai', 'Menit', 'No', 'Kegiatan Utama', 'Poin (mentah)', 'Rencana Aksi', 'Unit', 'Rincian Kegiatan', 'Bukti Foto'];
   H3.forEach((t, i) => lg.set(1, i + 1, t, HEAD));
   const logs = [...M.logs].sort((a, b) => a.tanggal.localeCompare(b.tanggal) || (a.mulai || '').localeCompare(b.mulai || ''));
   logs.forEach((l, i) => {
     const k = katById(l.kategoriId), ra = raById(l.raId), row = i + 2;
-    [l.tanggal, l.mulai || '', l.selesai || '', Number(l.durasi) || 0, k ? k.no : '', k ? k.nama : '', Math.round(rawPoin(l.durasi, k) * 100) / 100, ra ? ra.nama : '', l.unit || '', l.uraian || '']
-      .forEach((val, c) => lg.set(row, c + 1, val, { ...T, v: 'top', wrap: c === 5 || c === 7 || c === 9 }));
+    [l.tanggal, l.mulai || '', l.selesai || '', Number(l.durasi) || 0, k ? k.no : '', k ? k.nama : '', Math.round(rawPoin(l.durasi, k) * 100) / 100, ra ? ra.nama : '', l.unit || '', l.uraian || '', (l.foto || []).map(f => f.url || '(belum terupload)').join('\n')]
+      .forEach((val, c) => lg.set(row, c + 1, val, { ...T, v: 'top', wrap: c === 5 || c === 7 || c === 9 || c === 10 }));
   });
-  [11, 7, 7, 7, 5, 40, 9, 40, 18, 55].forEach((w, i) => lg.width(i + 1, w));
+  [11, 7, 7, 7, 5, 40, 9, 40, 18, 55, 45].forEach((w, i) => lg.width(i + 1, w));
   lg.freeze(2, 1);
 
   // ---- Sheet: Rapat ----

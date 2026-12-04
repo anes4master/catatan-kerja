@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan', 'pelaporan', 'lapor'];
 
 // ---------- Master default (dari form resmi) ----------
@@ -102,11 +102,12 @@ const IDB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const req = indexedDB.open('catatan-kerja', 3);
+      const req = indexedDB.open('catatan-kerja', 4);
       req.onupgradeneeded = () => {
         const db = req.result;
         TABLES.forEach(t => { if (!db.objectStoreNames.contains(t)) db.createObjectStore(t, { keyPath: 'id' }); });
         if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+        if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs', { keyPath: 'id' });
       };
       req.onsuccess = () => { this.db = req.result; res(this.db); };
       req.onerror = () => rej(req.error);
@@ -123,6 +124,7 @@ const IDB = {
   },
   getAll(store) { return this.tx(store, 'readonly', s => s.getAll()); },
   put(store, val) { return this.tx(store, 'readwrite', s => s.put(val)); },
+  delete(store, key) { return this.tx(store, 'readwrite', s => s.delete(key)); },
   putMeta(key, val) { return this.tx('meta', 'readwrite', s => s.put(val, key)); },
   getMeta(key) { return this.tx('meta', 'readonly', s => s.get(key)); },
   clear(store) { return this.tx(store, 'readwrite', s => s.clear()); },
@@ -131,6 +133,7 @@ const IDB = {
 // ---------- Store (cache di memori + IndexedDB) ----------
 const Store = {
   data: {},
+  blobs: new Map(), // foto yang belum terupload ke Drive
   meta: { settings: { ...DEFAULT_SETTINGS }, lastSync: 0, lastSyncAt: 0, reportUrl: '' },
   memoryOnly: false,
 
@@ -139,6 +142,7 @@ const Store = {
     try {
       await IDB.open();
       for (const t of TABLES) (await IDB.getAll(t)).forEach(r => this.data[t].set(r.id, r));
+      (await IDB.getAll('blobs')).forEach(b => this.blobs.set(b.id, b));
       const s = await IDB.getMeta('settings');
       this.meta.settings = { ...DEFAULT_SETTINGS, ...(s || {}) };
       this.meta.lastSync = (await IDB.getMeta('lastSync')) || 0;
@@ -191,6 +195,8 @@ const Store = {
   get settings() { return this.meta.settings; },
   async saveSettings(patch) { await this.setMeta('settings', { ...this.meta.settings, ...patch }); },
   get master() { return this.data.master.get('master') || defaultMaster(); },
+  async addBlob(b) { this.blobs.set(b.id, b); if (!this.memoryOnly) await IDB.put('blobs', b).catch(e => console.error(e)); },
+  async removeBlob(id) { this.blobs.delete(id); if (!this.memoryOnly) await IDB.delete('blobs', id).catch(e => console.error(e)); },
   dirtyCount() { return TABLES.reduce((n, t) => n + [...this.data[t].values()].filter(r => r._dirty).length, 0); },
 };
 
@@ -256,6 +262,7 @@ const Sync = {
       this.busy = false;
       this.set('ok');
       if (changed && this.onRemoteChange) this.onRemoteChange();
+      Uploader.run();
       if (Store.dirtyCount()) this.schedule(500);
     } catch (e) {
       this.busy = false;
@@ -263,6 +270,35 @@ const Sync = {
     }
   },
   dirtyOf(t) { return [...Store.data[t].values()].filter(r => r._dirty); },
+};
+
+// ---------- Upload foto bukti ke Google Drive ----------
+const Uploader = {
+  busy: false, error: '',
+  async run() {
+    if (this.busy || !Store.blobs.size || !Sync.configured() || !navigator.onLine) return;
+    this.busy = true; let changed = false;
+    try {
+      for (const b of [...Store.blobs.values()]) {
+        const rec = Store.data[b.table] && Store.data[b.table].get(b.recId);
+        if (!rec || rec.deleted || !(rec.foto || []).some(f => f.id === b.id)) { await Store.removeBlob(b.id); continue; }
+        const j = await Sync.call({ action: 'upload', name: b.name, mime: 'image/jpeg', folder: b.folder, data: b.dataUrl.split(',')[1] });
+        const cur = Store.data[b.table].get(b.recId);
+        const foto = (cur.foto || []).map(f => f.id === b.id ? { ...f, driveId: j.fileId, url: j.url, status: 'ok' } : f);
+        await Store.put(b.table, { ...cur, foto });
+        await Store.removeBlob(b.id);
+        changed = true;
+      }
+      this.error = '';
+    } catch (e) {
+      this.error = e.message || String(e);
+      console.warn('Upload foto gagal', e);
+    } finally {
+      this.busy = false;
+      Sync.onChange && Sync.onChange();
+      if (changed && Sync.onRemoteChange) Sync.onRemoteChange();
+    }
+  },
 };
 
 // ---------- Master & poin ----------
