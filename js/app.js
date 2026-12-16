@@ -1741,6 +1741,145 @@ function kelolaPelaporan() {
   }, { wide: true });
 }
 
+// ---------- Editor teks kaya (tebal, miring, warna, stabilo, checklist) ----------
+const RT_TEXT = [['#2b2622', 'Hitam'], ['#d93025', 'Merah'], ['#1a73e8', 'Biru'], ['#188038', 'Hijau'], ['#e37400', 'Oranye'], ['#8e24aa', 'Ungu']];
+const RT_MARK = [['#fff176', 'Kuning'], ['#b9f6ca', 'Hijau'], ['#ffcdd2', 'Merah muda'], ['#bbdefb', 'Biru'], ['#ffe0b2', 'Oranye']];
+const RT_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'UL', 'OL', 'LI', 'DIV', 'P', 'BR', 'SPAN', 'FONT', 'MARK', 'H3', 'H4']);
+/** Bersihkan HTML: hanya format teks yang diizinkan (tanpa skrip, link, gambar). */
+function sanitizeRich(html) {
+  const doc = new DOMParser().parseFromString(`<div>${html || ''}</div>`, 'text/html');
+  const walk = node => {
+    [...node.childNodes].forEach(ch => {
+      if (ch.nodeType === 3) return;
+      if (ch.nodeType !== 1) { ch.remove(); return; }
+      walk(ch);
+      if (!RT_TAGS.has(ch.tagName)) { ch.replaceWith(...ch.childNodes); return; }
+      const keep = {};
+      const col = ch.style && ch.style.color, bg = ch.style && ch.style.backgroundColor;
+      if (col) keep.color = col;
+      if (bg) keep.bg = bg;
+      if (ch.tagName === 'FONT' && ch.getAttribute('color')) keep.color = ch.getAttribute('color');
+      const isCk = ch.classList.contains('ck'), done = ch.getAttribute('data-done') === '1';
+      const st = ch.style || {};
+      const wraps = [];
+      if (/^(bold|[6-9]00)$/.test(st.fontWeight || '')) wraps.push('b');
+      if (st.fontStyle === 'italic') wraps.push('i');
+      const deco = `${st.textDecorationLine || ''} ${st.textDecoration || ''}`;
+      if (/underline/.test(deco)) wraps.push('u');
+      if (/line-through/.test(deco)) wraps.push('s');
+      [...ch.attributes].forEach(a => ch.removeAttribute(a.name));
+      wraps.forEach(tag => { const w = doc.createElement(tag); while (ch.firstChild) w.appendChild(ch.firstChild); ch.appendChild(w); });
+      if (keep.color) ch.style.color = keep.color;
+      if (keep.bg) ch.style.backgroundColor = keep.bg;
+      if (isCk) { ch.className = 'ck'; ch.setAttribute('data-done', done ? '1' : '0'); }
+    });
+  };
+  const root = doc.body.firstChild; walk(root);
+  return root.innerHTML;
+}
+/** Catatan lama (teks biasa, "- [ ] tugas") menjadi HTML. */
+function plainToRich(txt) {
+  return String(txt || '').split('\n').map(l => {
+    const m = l.match(/^\s*[-*]\s*\[( |x|X)\]\s*(.*)$/);
+    if (m) return `<div class="ck" data-done="${m[1] !== ' ' ? 1 : 0}">${esc(m[2]) || '<br>'}</div>`;
+    return `<div>${esc(l) || '<br>'}</div>`;
+  }).join('');
+}
+/** HTML catatan menjadi teks biasa (untuk pencarian, salin, Google Sheets). */
+function richToPlain(html) {
+  const d = document.createElement('div'); d.innerHTML = html || '';
+  d.querySelectorAll('.ck').forEach(el => el.prepend(el.getAttribute('data-done') === '1' ? '☑ ' : '☐ '));
+  d.querySelectorAll('ol').forEach(ol => [...ol.children].forEach((li, i) => li.prepend(`${i + 1}. `)));
+  d.querySelectorAll('ul > li').forEach(li => li.prepend('• '));
+  d.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+  d.querySelectorAll('div, p, li, h3, h4').forEach(el => el.append('\n'));
+  return d.textContent.replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+}
+const noteHtml = n => n.isiHtml ? sanitizeRich(n.isiHtml) : plainToRich(n.isi);
+const RT_BTN = (cmd, label, title, extra = '') => `<button type="button" class="rtb" data-cmd="${cmd}" title="${title}" aria-label="${title}" ${extra}>${label}</button>`;
+function richToolbar() {
+  return `<div class="rt-bar" role="toolbar" aria-label="Format teks">
+    ${RT_BTN('bold', '<b>B</b>', 'Tebal (Ctrl+B)')}${RT_BTN('italic', '<i>I</i>', 'Miring (Ctrl+I)')}${RT_BTN('underline', '<u>U</u>', 'Garis bawah (Ctrl+U)')}${RT_BTN('strikeThrough', '<s>S</s>', 'Coret')}
+    <span class="rt-sep"></span>
+    ${RT_BTN('heading', 'H', 'Sub judul')}${RT_BTN('insertUnorderedList', '•≡', 'Daftar poin')}${RT_BTN('insertOrderedList', '1≡', 'Daftar nomor')}${RT_BTN('checklist', '☑', 'Checklist')}
+    <span class="rt-sep"></span>
+    <span class="rt-pop"><button type="button" class="rtb" data-pop="warna" title="Warna huruf" aria-label="Warna huruf"><span class="rt-a">A</span></button>
+      <span class="rt-menu" data-menu="warna">${RT_TEXT.map(([c, l]) => `<button type="button" class="rt-sw" data-color="${c}" title="${l}" aria-label="Huruf ${l}" style="background:${c}"></button>`).join('')}</span></span>
+    <span class="rt-pop"><button type="button" class="rtb" data-pop="stabilo" title="Stabilo" aria-label="Stabilo"><span class="rt-hl">ab</span></button>
+      <span class="rt-menu" data-menu="stabilo">${RT_MARK.map(([c, l]) => `<button type="button" class="rt-sw" data-mark="${c}" title="Stabilo ${l}" aria-label="Stabilo ${l}" style="background:${c}"></button>`).join('')}<button type="button" class="rt-sw none" data-mark="transparent" title="Hapus stabilo" aria-label="Hapus stabilo">✕</button></span></span>
+    ${RT_BTN('removeFormat', 'T<sub>x</sub>', 'Hapus format')}
+  </div>`;
+}
+function bindRichEditor(root, ed) {
+  try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch {}
+  let saved = null;
+  const save = () => { const s = getSelection(); if (s.rangeCount && ed.contains(s.anchorNode)) saved = s.getRangeAt(0).cloneRange(); };
+  const restore = () => { ed.focus(); if (saved) { const s = getSelection(); s.removeAllRanges(); s.addRange(saved); } };
+  const exec = (c, v = null) => { restore(); document.execCommand('styleWithCSS', false, true); document.execCommand(c, false, v); save(); refresh(); };
+  const refresh = () => $$('.rtb[data-cmd]', root).forEach(b => {
+    const c = b.dataset.cmd; let on = false;
+    try { on = ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList'].includes(c) && document.queryCommandState(c); } catch {}
+    b.classList.toggle('on', on);
+  });
+  ed.addEventListener('keyup', () => { save(); refresh(); });
+  ed.addEventListener('mouseup', () => { save(); refresh(); });
+  ed.addEventListener('input', save);
+  document.addEventListener('selectionchange', function h() { if (!ed.isConnected) return document.removeEventListener('selectionchange', h); if (document.activeElement === ed) { save(); refresh(); } });
+  // tombol toolbar tidak boleh mencuri seleksi
+  $$('.rt-bar button', root).forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+  $$('.rtb[data-cmd]', root).forEach(b => b.onclick = () => {
+    const c = b.dataset.cmd;
+    if (c === 'heading') { restore(); const blk = document.queryCommandValue('formatBlock').toLowerCase(); exec('formatBlock', blk === 'h3' ? 'div' : 'h3'); return; }
+    if (c === 'checklist') { toggleChecklist(); return; }
+    if (c === 'removeFormat') { exec('removeFormat'); exec('hiliteColor', 'transparent'); return; }
+    exec(c);
+  });
+  $$('[data-pop]', root).forEach(b => b.onclick = () => {
+    const m = $(`[data-menu="${b.dataset.pop}"]`, root); const open = !m.classList.contains('open');
+    $$('.rt-menu', root).forEach(x => x.classList.remove('open')); m.classList.toggle('open', open);
+  });
+  $$('[data-color]', root).forEach(b => b.onclick = () => { exec('foreColor', b.dataset.color); b.closest('.rt-menu').classList.remove('open'); });
+  $$('[data-mark]', root).forEach(b => b.onclick = () => { exec('hiliteColor', b.dataset.mark); b.closest('.rt-menu').classList.remove('open'); });
+  // checklist: ubah baris yang dipilih menjadi item centang, atau sebaliknya
+  const blockOf = n => { while (n && n !== ed) { if (n.nodeType === 1 && /^(DIV|P|H3|H4|LI)$/.test(n.tagName) && n.parentNode === ed) return n; n = n.parentNode; } return null; };
+  function toggleChecklist() {
+    restore();
+    const s = getSelection(); if (!s.rangeCount) return;
+    let b = blockOf(s.anchorNode);
+    if (!b) { exec('formatBlock', 'div'); b = blockOf(getSelection().anchorNode); }
+    if (!b) {
+      const d = document.createElement('div'); d.className = 'ck'; d.dataset.done = '0'; d.innerHTML = '<br>'; ed.appendChild(d);
+      const rg = document.createRange(); rg.setStart(d, 0); s.removeAllRanges(); s.addRange(rg); save(); return;
+    }
+    if (b.classList.contains('ck')) { b.classList.remove('ck'); b.removeAttribute('data-done'); }
+    else { b.classList.add('ck'); b.dataset.done = '0'; }
+    save();
+  }
+  // klik kotak centang (di sisi kiri baris checklist)
+  ed.addEventListener('click', e => {
+    const ck = e.target.closest && e.target.closest('.ck');
+    if (!ck || !ed.contains(ck)) return;
+    const r = ck.getBoundingClientRect();
+    if (e.clientX - r.left < 26) { ck.dataset.done = ck.dataset.done === '1' ? '0' : '1'; e.preventDefault(); }
+  });
+  // Enter pada item checklist kosong = keluar dari checklist
+  ed.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    const b = blockOf(getSelection().anchorNode);
+    if (b && b.classList.contains('ck') && !b.textContent.trim()) { e.preventDefault(); b.classList.remove('ck'); b.removeAttribute('data-done'); }
+    else if (b && b.classList.contains('ck')) setTimeout(() => { const nb = blockOf(getSelection().anchorNode); if (nb && nb !== b && nb.classList.contains('ck')) nb.dataset.done = '0'; }, 0);
+  });
+  // tempel dari luar: bersihkan format yang tidak didukung
+  ed.addEventListener('paste', e => {
+    const html = e.clipboardData && e.clipboardData.getData('text/html');
+    const txt = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (!html && !txt) return;
+    e.preventDefault();
+    document.execCommand('insertHTML', false, html ? sanitizeRich(html) : plainToRich(txt));
+  });
+  root.addEventListener('click', e => { if (!e.target.closest('.rt-pop')) $$('.rt-menu', root).forEach(x => x.classList.remove('open')); });
+}
+
 // =====================================================================
 // CATATAN LEPAS
 // =====================================================================
@@ -1748,21 +1887,13 @@ const WARNA_NOTE = [['putih', 'Putih'], ['salmon', 'Salmon'], ['mint', 'Mint'], 
 const PIN_SVG = '<svg class="pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg>';
 UI.noteCari = ''; UI.noteTag = '';
 function noteTags(n) { return String(n.tag || '').split(',').map(t => t.trim()).filter(Boolean); }
-function notePreview(isi) {
-  const lines = String(isi || '').split('\n').slice(0, 12);
-  return lines.map(l => {
-    const m = l.match(/^\s*[-*]\s*\[( |x|X)\]\s*(.*)$/);
-    if (m) return `<div class="ck ${m[1] !== ' ' ? 'on' : ''}"><i></i><span>${esc(m[2])}</span></div>`;
-    return `<div>${esc(l) || '&nbsp;'}</div>`;
-  }).join('');
-}
 function noteCard(n) {
   const tg = noteTags(n);
   const d = new Date(n.updatedAt || n.createdAt || Date.now());
   return `<article class="ncard n-${n.warna || 'putih'}" data-note="${n.id}" tabindex="0">
     ${n.pin ? PIN_SVG : ''}
     ${n.judul ? `<div class="nt">${esc(n.judul)}</div>` : ''}
-    <div class="ni">${notePreview(n.isi)}</div>
+    <div class="ni rt">${noteHtml(n)}</div>
     <div class="nf">${tg.map(t => `<span class="badge">#${esc(t)}</span>`).join('')}<span>${d.getDate()} ${BULAN[d.getMonth()].slice(0, 3)} · ${pad(d.getHours())}.${pad(d.getMinutes())}</span></div>
   </article>`;
 }
@@ -1794,36 +1925,44 @@ function formNote(rec) {
   openModal(`
     ${sheetHead(isNew ? 'Catatan baru' : 'Ubah catatan', isNew ? '' : 'Terakhir diubah ' + new Date(r.updatedAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}
     <form id="fNote" autocomplete="off">
-      <label class="field"><span>Judul (opsional)</span><input class="input" name="judul" value="${esc(r.judul)}" placeholder="mis. Info rapat komite"></label>
-      <label class="field"><span>Isi catatan</span><textarea class="input note-area" name="isi" placeholder="Tulis apa saja…">${esc(r.isi)}</textarea></label>
-      <div class="row wrap" style="margin:-4px 0 14px"><button type="button" class="btn sm" id="bCk">${ICON.check} Tambah checklist</button><span class="hint" style="margin:0">Format: - [ ] tugas · - [x] selesai</span></div>
-      <div class="field"><span>Warna</span><div class="swatches">${WARNA_NOTE.map(([k, l]) => `<input type="radio" name="warna" id="w-${k}" value="${k}" ${r.warna === k ? 'checked' : ''}><label for="w-${k}" class="n-${k}" title="${l}" aria-label="${l}"></label>`).join('')}</div></div>
-      <label class="field"><span>Tag (pisahkan dengan koma)</span><input class="input" name="tag" list="dlTag" value="${esc(r.tag || '')}" placeholder="mis. rapat, INM"><datalist id="dlTag">${allTags.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
-      <label class="check"><input type="checkbox" name="pin" ${r.pin ? 'checked' : ''}><span>Sematkan di atas</span></label>
+      <div class="note-cols"><div class="note-main">
+        <label class="field"><span>Judul (opsional)</span><input class="input" name="judul" value="${esc(r.judul)}" placeholder="mis. Info rapat komite"></label>
+        <div class="field"><span>Isi catatan</span>
+          <div class="rt-wrap n-${r.warna || 'putih'}" id="rtWrap">${richToolbar()}
+            <div class="rt-ed rt" id="rtEd" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Isi catatan" data-ph="Tulis apa saja…">${noteHtml(r)}</div>
+          </div>
+          <div class="hint">Pilih teks lalu tekan tombol format. Ketuk kotak ☐ di depan baris checklist untuk mencentang.</div>
+        </div>
+      </div><div class="note-side">
+        <div class="field"><span>Warna kartu</span><div class="swatches">${WARNA_NOTE.map(([k, l]) => `<input type="radio" name="warna" id="w-${k}" value="${k}" ${r.warna === k ? 'checked' : ''}><label for="w-${k}" class="n-${k}" title="${l}" aria-label="${l}"></label>`).join('')}</div></div>
+        <label class="field"><span>Tag (pisahkan dengan koma)</span><input class="input" name="tag" list="dlTag" value="${esc(r.tag || '')}" placeholder="mis. rapat, INM"><datalist id="dlTag">${allTags.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
+        <label class="check"><input type="checkbox" name="pin" ${r.pin ? 'checked' : ''}><span>Sematkan di atas</span></label>
+      </div></div>
       <div class="sheet-foot">
         ${isNew ? '' : `<button type="button" class="btn bad" id="bDel">Hapus</button><button type="button" class="btn" id="bCopy">${ICON.copy} Salin</button>`}
         <span class="grow"></span><button type="button" class="btn" data-close>Batal</button><button class="btn pri">Simpan</button>
       </div>
     </form>`, root => {
     const f = $('#fNote', root);
-    if (isNew) setTimeout(() => f.isi.focus(), 60);
-    $('#bCk', root).onclick = () => {
-      const ta = f.isi, pos = ta.selectionStart, before = ta.value.slice(0, pos), after = ta.value.slice(pos);
-      const ins = (before && !before.endsWith('\n') ? '\n' : '') + '- [ ] ';
-      ta.value = before + ins + after; ta.focus(); ta.setSelectionRange(pos + ins.length, pos + ins.length);
-    };
+    const ed = $('#rtEd', root);
+    if (!ed.innerHTML.trim()) ed.innerHTML = '<div><br></div>';
+    bindRichEditor(root, ed);
+    $$('[name=warna]', root).forEach(i => i.onchange = () => { $('#rtWrap', root).className = 'rt-wrap n-' + i.value; });
+    if (isNew) setTimeout(() => ed.focus(), 60);
     f.onsubmit = async e => {
       e.preventDefault();
-      const judul = f.judul.value.trim(), isi = f.isi.value.replace(/\s+$/, '');
+      const html = sanitizeRich(ed.innerHTML);
+      const isi = richToPlain(html);
+      const judul = f.judul.value.trim();
       if (!judul && !isi.trim()) return toast('Catatan masih kosong');
-      await Store.put('catatan', { ...r, judul, isi, warna: f.warna.value || 'putih', tag: noteTags({ tag: f.tag.value }).join(', '), pin: f.pin.checked });
+      await Store.put('catatan', { ...r, judul, isi, isiHtml: html, warna: f.warna.value || 'putih', tag: noteTags({ tag: f.tag.value }).join(', '), pin: f.pin.checked });
       closeModal(); toast('Catatan tersimpan'); render();
     };
     if (!isNew) {
       $('#bDel', root).onclick = async () => { if (!confirm('Hapus catatan ini?')) return; await Store.del('catatan', r.id); closeModal(); toast('Dihapus'); render(); };
-      $('#bCopy', root).onclick = () => copyText([f.judul.value, f.isi.value].filter(Boolean).join('\n\n'));
+      $('#bCopy', root).onclick = () => copyText([f.judul.value, richToPlain(sanitizeRich(ed.innerHTML))].filter(Boolean).join('\n\n'));
     }
-  });
+  }, { wide: true });
 }
 
 // =====================================================================
