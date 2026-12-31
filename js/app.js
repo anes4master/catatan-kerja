@@ -1970,6 +1970,23 @@ function formNote(rec) {
 // =====================================================================
 // LAPORAN & EXPORT EXCEL
 // =====================================================================
+function eoBulanTeks(ym, it, withHead = true) {
+  const bln = BULAN[Number(ym.slice(5, 7)) - 1].slice(0, 3);
+  return (withHead ? `${it.ra.no === '-' ? '' : it.ra.no + '. '}${it.ra.nama}\n` : '') + it.lines.map(x => `- ${x.teks} (${rangeTgl(x.dates)} ${bln})`).join('\n');
+}
+function eoBulanSection(ym) {
+  const R = eofficeBulan(ym);
+  return `<div class="section-title">Rekap E-Office bulanan · ${R.items.length} rencana aksi${R.items.length ? `<button class="btn sm" id="bCopyEoB" style="margin-left:auto">${ICON.copy} Salin semua</button>` : ''}</div>
+    ${R.items.length ? `<div class="card flush">${R.items.map((it, i) => `
+      <div class="eo-row">
+        <div><div class="eo-ra">${it.ra.no === '-' ? '' : it.ra.no + '. '}${esc(it.ra.nama)}</div>
+          <div class="tiny muted" style="margin:2px 0 4px">${it.n} kegiatan · ${it.hari} hari · ${fmtMenit(it.menit)}</div>
+          <div class="eo-txt">${esc(eoBulanTeks(ym, it, false))}</div></div>
+        <button class="btn sm ghost" data-copyeob="${i}" aria-label="Salin">${ICON.copy}</button>
+      </div>`).join('')}</div>
+      <div class="hint">Uraian yang sama dalam sebulan digabung, tanggalnya ditulis di belakang (mis. "2–4, 9 Des").</div>`
+      : `<div class="card">${emptyState('paper', 'Belum ada kegiatan bulan ini')}</div>`}`;
+}
 function rapatTeks(ym, list) {
   return `*Daftar rapat yang dihadiri — ${fmtBulan(ym)}*\n\n` + list.map((l, i) =>
     `${i + 1}. ${fmtTgl(l.tanggal)}${l.mulai ? `, ${l.mulai}${l.selesai ? '–' + l.selesai : ''}` : ''}\n   ${l.uraian || '(tanpa topik)'}${l.unit ? `\n   Tempat: ${l.unit}` : ''}${l.notulen ? `\n   Hasil: ${l.notulen.replace(/\n/g, '; ')}` : ''}`).join('\n\n');
@@ -2029,8 +2046,12 @@ function viewLaporan(v) {
       <tfoot><tr><td></td><td class="kat">Jumlah capaian poin harian</td>${M.dayTotals.map(t => `<td>${fmtNum(t)}</td>`).join('')}<td>${fmtNum(M.total)}</td></tr></tfoot>
     </table></div>
     <div class="hint">Merah = akhir pekan / libur. Atur cuti, sakit, dinas luar, atau libur nasional lewat status hari di menu Log Harian.</div>
+    ${eoBulanSection(ym)}
     ${rapatSection(ym)}
     <div class="row wrap" style="margin-top:16px"><button class="btn sm" id="bXls">${ICON.dl} Download .xlsx (cadangan offline)</button></div>`;
+  { const R = eofficeBulan(ym);
+    if ($('#bCopyEoB')) $('#bCopyEoB').onclick = () => copyText(`*Rekap E-Office ${fmtBulan(ym)}*\n\n` + R.items.map(it => eoBulanTeks(ym, it)).join('\n\n'));
+    $$('[data-copyeob]', v).forEach(b => b.onclick = () => copyText(eoBulanTeks(ym, R.items[b.dataset.copyeob], false))); }
   if ($('#bCopyRapat')) $('#bCopyRapat').onclick = () => copyText(rapatTeks(ym, rapatList(ym)));
   $$('[data-rlog]', v).forEach(tr => tr.onclick = () => formLog(Store.get('log', tr.dataset.rlog)));
   if ($('#bGs')) $('#bGs').onclick = async () => {
@@ -2162,6 +2183,20 @@ function exportBulanan(ym) {
   });
   [11, 7, 7, 7, 5, 40, 9, 40, 18, 55, 45].forEach((w, i) => lg.width(i + 1, w));
   lg.freeze(2, 1);
+
+  // ---- Sheet: E-Office Bulanan ----
+  const eb = wb.addSheet('E-Office Bulanan');
+  eb.set(1, 1, `REKAP E-OFFICE BULANAN — ${fmtBulan(ym).toUpperCase()}`, { bold: true, size: 13 });
+  ['No', 'Rencana Aksi', 'Rincian Kegiatan', 'Jml Kegiatan', 'Jml Hari', 'Menit'].forEach((t, i) => eb.set(3, i + 1, t, HEAD));
+  const EB = eofficeBulan(ym);
+  EB.items.forEach((it, i) => {
+    const r = 4 + i, txt = eoBulanTeks(ym, it, false);
+    [it.ra.no, it.ra.nama, txt, it.n, it.hari, it.menit].forEach((val, c) => eb.set(r, c + 1, val, { ...T, v: 'top', wrap: c === 1 || c === 2, h: c === 0 || c >= 3 ? 'center' : undefined }));
+    eb.height(r, Math.max(18, Math.max(Math.ceil(it.ra.nama.length / 40), txt.split('\n').reduce((a, l) => a + Math.ceil((l.length || 1) / 70), 0)) * 15 + 4));
+  });
+  if (!EB.items.length) eb.set(4, 1, 'Belum ada data bulan ini', { italic: true, color: '808080' });
+  [5, 42, 75, 11, 9, 9].forEach((w, i) => eb.width(i + 1, w));
+  eb.freeze(4, 1);
 
   // ---- Sheet: Rapat ----
   const rp = wb.addSheet('Rapat');

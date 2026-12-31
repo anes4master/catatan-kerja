@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan', 'pelaporan', 'lapor', 'fixdata'];
 
 // ---------- Master default (dari form resmi) ----------
@@ -574,6 +574,36 @@ function eofficeHari(date) {
   const tanpa = logs.filter(l => !l.raId || !raById(l.raId));
   return { items, tanpa };
 }
+/** Rekap E-Office satu bulan: tiap rencana aksi → rincian kegiatan (uraian sama digabung, tanggalnya dicantumkan). */
+function eofficeBulan(ym) {
+  const logs = Store.all('log').filter(l => l.tanggal && l.tanggal.startsWith(ym + '-'))
+    .sort((a, b) => a.tanggal.localeCompare(b.tanggal) || (a.mulai || '').localeCompare(b.mulai || ''));
+  const group = ls => {
+    const map = new Map();
+    ls.forEach(l => {
+      const t = (l.uraian || '').trim() + (l.unit ? ` (${l.unit.trim()})` : '');
+      if (!t.trim()) return;
+      const d = Number(l.tanggal.slice(8, 10));
+      if (!map.has(t)) map.set(t, { teks: t, dates: [], menit: 0 });
+      const x = map.get(t); if (!x.dates.includes(d)) x.dates.push(d); x.menit += Number(l.durasi) || 0;
+    });
+    return [...map.values()];
+  };
+  const items = raList(true).map(ra => {
+    const ls = logs.filter(l => l.raId === ra.id);
+    return { ra, n: ls.length, hari: new Set(ls.map(l => l.tanggal)).size, menit: ls.reduce((a, l) => a + (Number(l.durasi) || 0), 0), lines: group(ls) };
+  }).filter(x => x.n);
+  const tanpa = logs.filter(l => !l.raId || !raById(l.raId));
+  if (tanpa.length) items.push({ ra: { no: '-', nama: '(Belum dipilih rencana aksi)' }, n: tanpa.length, hari: new Set(tanpa.map(l => l.tanggal)).size, menit: tanpa.reduce((a, l) => a + (Number(l.durasi) || 0), 0), lines: group(tanpa) });
+  return { ym, items, total: logs.length };
+}
+/** Daftar tanggal ringkas: [2,3,4,9] → "2–4, 9". */
+function rangeTgl(ds) {
+  const a = [...ds].sort((x, y) => x - y); const out = [];
+  for (let i = 0; i < a.length; i++) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; out.push(j > i + 1 ? `${a[i]}–${a[j]}` : j === i + 1 ? `${a[i]}, ${a[j]}` : `${a[i]}`); i = j; }
+  return out.join(', ');
+}
+
 function rincianTeks(logs) {
   const seen = new Set(); const lines = [];
   logs.forEach(l => {
