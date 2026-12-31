@@ -262,9 +262,9 @@ function calendarHtml() {
   const cells = M.days.map((d, i) => {
     const p = M.dayTotals[i];
     const lvl = p <= 0 ? 0 : p >= target ? 3 : p >= target / 2 ? 2 : 1;
-    const cls = [lvl ? 'l' + lvl : '', d.weekend || d.status === 'libur' ? 'we' : '', d.ds === t ? 'today' : '', d.status && !p ? 'stc' : ''].join(' ');
-    const lab = `${d.d} ${BULAN[Mo - 1]}: ${fmtNum(p)} poin${dl[d.ds] ? `, ${dl[d.ds]} deadline` : ''}${d.status ? ', ' + STATUS_HARI[d.status].label : ''}`;
-    return `<button class="${cls}" data-day="${d.ds}" aria-label="${lab}">${d.d}${d.status && !p ? `<em>${STATUS_HARI[d.status].excel}</em>` : p ? `<em>${fmtNum(p)}</em>` : ''}${dl[d.ds] ? `<i class="dot ${d.ds >= t ? 'soon' : ''}"></i>` : ''}</button>`;
+    const cls = [lvl ? 'l' + lvl : '', d.weekend || d.status === 'libur' ? 'we' : '', d.ds === t ? 'today' : '', d.status && !p ? 'stc' : '', d.libur ? (d.libur.jenis === 'cb' ? 'hcb' : 'hol') : ''].join(' ');
+    const lab = `${d.d} ${BULAN[Mo - 1]}: ${fmtNum(p)} poin${dl[d.ds] ? `, ${dl[d.ds]} deadline` : ''}${d.libur ? ', ' + d.libur.nama : d.status ? ', ' + STATUS_HARI[d.status].label : ''}`;
+    return `<button class="${cls}" data-day="${d.ds}" aria-label="${esc(lab)}" title="${esc(lab)}">${d.d}${d.status && !p ? `<em>${STATUS_HARI[d.status].excel}</em>` : p ? `<em>${fmtNum(p)}</em>` : ''}${dl[d.ds] ? `<i class="dot ${d.ds >= t ? 'soon' : ''}"></i>` : ''}</button>`;
   });
   return `<div class="card">
     <div class="cal-head">
@@ -273,7 +273,8 @@ function calendarHtml() {
       <button class="icon-btn" data-cal="1" aria-label="Bulan berikutnya">${ICON.right}</button>
     </div>
     <div class="cal">${wd.map((w, i) => `<div class="wd ${i > 4 ? 'we' : ''}">${w}</div>`).join('')}${'<span></span>'.repeat(lead)}${cells.join('')}</div>
-    <div class="legend"><span><i style="background:var(--orange-2)"></i>ada catatan</span><span><i style="background:#f9c49e"></i>≥ ½ target</span><span><i style="background:var(--green)"></i>target tercapai</span><span><i style="background:var(--orange);border-radius:50%"></i>deadline</span></div>
+    <div class="legend"><span><i style="background:var(--orange-2)"></i>ada catatan</span><span><i style="background:#f9c49e"></i>≥ ½ target</span><span><i style="background:var(--green)"></i>target tercapai</span><span><i style="background:var(--orange);border-radius:50%"></i>deadline</span><span><i class="lg-hol"></i>libur nasional</span><span><i class="lg-hcb"></i>cuti bersama</span></div>
+    ${(() => { const hs = M.days.filter(d => d.libur); return hs.length ? `<div class="hol-list">${hs.map(d => `<div><b>${d.d}</b> <span class="${d.libur.jenis === 'cb' ? 'hcb-t' : 'hol-t'}">${esc(d.libur.nama)}</span></div>`).join('')}</div>` : ''; })()}
     ${ym !== thisMonth() ? '<button class="btn sm" data-cal="0" style="margin-top:10px">Kembali ke bulan ini</button>' : ''}
   </div>`;
 }
@@ -285,6 +286,7 @@ function daySheet(ds) {
   const todos = Store.all('todo').filter(x => x.deadline === ds).sort(sortTodo);
   openModal(`
     ${sheetHead(fmtTgl(ds), st ? STATUS_HARI[st].label : '')}
+    ${liburInfo(ds) ? `<div class="hol-banner ${liburInfo(ds).jenis}">${liburInfo(ds).jenis === 'cb' ? '🏖️ Cuti bersama' : '🇮🇩 Libur nasional'}: <b>${esc(liburInfo(ds).nama)}</b></div>` : ''}
     <div class="row" style="align-items:baseline;gap:6px"><span class="big-num">${fmtNum(rk.poin)}</span><span class="muted">/ ${target} poin · ${rk.logs.length} kegiatan · ${fmtMenit(rk.menit)}</span></div>
     <div class="progress ${rk.poin >= target ? 'over' : ''}" style="margin:8px 0 4px"><span style="width:${Math.min(100, rk.poin / target * 100)}%"></span></div>
     <div class="section-title">Kegiatan</div>
@@ -466,7 +468,7 @@ function viewLog(v) {
       ${d !== today() ? '<button class="btn sm" id="dToday">Hari ini</button>' : ''}
     </div>
     <div class="row spread wrap" style="margin:12px 2px 0">
-      <div><div class="h2">${fmtTgl(d)}</div>${dow === 0 || dow === 6 ? '<span class="badge bad">Akhir pekan</span>' : ''}</div>
+      <div><div class="h2">${fmtTgl(d)}</div>${dow === 0 || dow === 6 ? '<span class="badge bad">Akhir pekan</span> ' : ''}${liburInfo(d) ? `<span class="badge ${liburInfo(d).jenis === 'cb' ? 'warn' : 'bad'}">${liburInfo(d).jenis === 'cb' ? 'Cuti bersama' : 'Libur nasional'}: ${esc(liburInfo(d).nama)}</span>` : ''}</div>
       <select class="input" id="dStatus" style="width:auto;min-height:34px;padding:5px 10px">
         ${Object.entries(STATUS_HARI).map(([k, o]) => `<option value="${k}" ${k === st ? 'selected' : ''}>${o.label}</option>`).join('')}
       </select>
@@ -2259,6 +2261,9 @@ function viewPengaturan(v) {
       <div class="row"><button class="btn sm" id="bAddRa">${ICON.plus} Tambah rencana aksi</button><span class="grow"></span><button class="btn pri sm" id="bSaveRa">Simpan rencana aksi</button></div>
     </div>
 
+    <div class="section-title">Hari libur nasional & cuti bersama</div>
+    <div class="card" id="liburBox"></div>
+
     <div class="section-title">Data</div>
     <div class="card">
       <div class="row wrap">
@@ -2371,6 +2376,53 @@ function viewPengaturan(v) {
   $('#bSaveKat').onclick = saveMaster;
   $('#bSaveRa').onclick = saveMaster;
 
+  // ---- hari libur ----
+  UI.liburYear = UI.liburYear || new Date().getFullYear() + (new Date().getMonth() === 11 ? 1 : 0);
+  const drawLibur = () => {
+    const y = UI.liburYear; const list = liburTahun(y);
+    const cache = (Store.meta.liburCache || {})[y];
+    const srcNote = LIBUR_SKB[y] ? 'Sumber: SKB 3 Menteri (bawaan aplikasi)' : cache ? `Sumber: Google Calendar · diperbarui ${new Date(cache.fetchedAt).toLocaleDateString('id-ID')}` : 'Belum ada data. Hubungkan Google Sheets lalu tekan "Ambil dari Google Calendar".';
+    $('#liburBox').innerHTML = `
+      <div class="row spread"><div class="row" style="gap:6px"><button class="btn sm" data-ly="-1" aria-label="Tahun sebelumnya">${ICON.left}</button><b style="min-width:48px;text-align:center">${y}</b><button class="btn sm" data-ly="1" aria-label="Tahun berikutnya">${ICON.right}</button></div>
+        <span class="small muted">${list.filter(h => h.jenis !== 'cb').length} libur · ${list.filter(h => h.jenis === 'cb').length} cuti bersama</span></div>
+      <div class="hint" style="margin:8px 0 10px">${srcNote}</div>
+      <div class="hol-tbl">${list.length ? list.map(h => `<div class="hol-row"><span class="hd">${HARI[parseYmd(h.ds).getDay()].slice(0, 3)}, ${fmtTglPendek(h.ds)}</span><span class="grow">${esc(h.nama)}${h.src === 'Manual' ? ' <span class="badge">manual</span>' : ''}</span><span class="badge ${h.jenis === 'cb' ? 'warn' : 'bad'}">${h.jenis === 'cb' ? 'Cuti bersama' : 'Libur'}</span><button class="icon-btn ib bad" data-lhapus="${h.ds}" title="Hapus dari daftar" aria-label="Hapus ${esc(h.nama)}">${ICON.trash}</button></div>`).join('') : '<div class="empty">Belum ada data hari libur untuk tahun ini</div>'}</div>
+      <div class="grid3" style="margin-top:12px;align-items:end">
+        <label class="field" style="margin:0"><span>Tanggal</span><input type="date" class="input" id="lTgl" min="${y}-01-01" max="${y}-12-31"></label>
+        <label class="field" style="margin:0"><span>Nama</span><input class="input" id="lNama" placeholder="mis. Cuti bersama"></label>
+        <label class="field" style="margin:0"><span>Jenis</span><select class="input" id="lJenis"><option value="libur">Libur nasional</option><option value="cb">Cuti bersama</option></select></label>
+      </div>
+      <div class="row wrap" style="margin-top:10px">
+        <button class="btn sm" id="lAdd">${ICON.plus} Tambah / ubah tanggal</button>
+        <button class="btn sm" id="lFetch">${ICON.sync} Ambil dari Google Calendar</button>
+        ${Object.keys(Store.master.liburCustom || {}).some(k => k.startsWith(y + '-')) ? '<button class="btn sm ghost" id="lReset">Kembalikan bawaan</button>' : ''}
+      </div>
+      <div class="hint">Libur nasional ditandai merah di kalender & laporan poin, cuti bersama ditandai "CB". Kalau kamu tetap masuk kerja di hari itu, cukup catat kegiatannya seperti biasa.</div>`;
+    $$('[data-ly]', $('#liburBox')).forEach(b => b.onclick = () => { UI.liburYear += Number(b.dataset.ly); drawLibur(); });
+    const saveCust = async cust => { await Store.put('master', { ...Store.master, id: 'master', liburCustom: cust }); drawLibur(); };
+    $$('[data-lhapus]', $('#liburBox')).forEach(b => b.onclick = async () => { const c = { ...(Store.master.liburCustom || {}) }; c[b.dataset.lhapus] = { hapus: true }; await saveCust(c); toast('Dihapus dari daftar'); });
+    $('#lAdd').onclick = async () => {
+      const ds = $('#lTgl').value, nama = $('#lNama').value.trim();
+      if (!ds || !nama) return toast('Isi tanggal dan nama');
+      const c = { ...(Store.master.liburCustom || {}) }; c[ds] = { nama, jenis: $('#lJenis').value };
+      if (ds.slice(0, 4) !== String(UI.liburYear)) UI.liburYear = Number(ds.slice(0, 4));
+      await saveCust(c); toast('Hari libur disimpan');
+    };
+    $('#lFetch').onclick = async () => {
+      if (!Sync.configured()) return toast('Hubungkan Google Sheets dulu');
+      const b = $('#lFetch'); b.disabled = true; b.textContent = 'Mengambil…';
+      try {
+        const j = await Sync.call({ action: 'libur', year: UI.liburYear });
+        const cache = { ...(Store.meta.liburCache || {}) }; cache[UI.liburYear] = { fetchedAt: Date.now(), list: j.list || [] };
+        await Store.setMeta('liburCache', cache);
+        toast(LIBUR_SKB[UI.liburYear] ? `Google Calendar: ${j.list.length} tanggal (data SKB bawaan tetap dipakai)` : `${j.list.length} tanggal libur diambil`);
+      } catch (e) { alert('Gagal mengambil: ' + e.message + '\n\nPastikan Code.gs terbaru sudah dipasang dan fungsi izinkanKalender sudah dijalankan.'); }
+      drawLibur();
+    };
+    if ($('#lReset')) $('#lReset').onclick = async () => { const c = { ...(Store.master.liburCustom || {}) }; Object.keys(c).forEach(k => { if (k.startsWith(UI.liburYear + '-')) delete c[k]; }); await saveCust(c); };
+  };
+  drawLibur();
+
   $('#bBackup').onclick = () => {
     const out = { app: 'catatan-kerja', version: APP_VERSION, exportedAt: new Date().toISOString(), data: {} };
     TABLES.forEach(t => { out.data[t] = [...Store.data[t].values()].map(({ _dirty, ...r }) => r); });
@@ -2416,7 +2468,7 @@ function viewPengaturan(v) {
   $('#syncStatus').onclick = () => { if (Sync.configured()) Sync.run(); else location.hash = '#pengaturan'; };
   setInterval(() => Sync.run(), 5 * 60 * 1000);
   render(); renderSync();
-  Sync.run();
+  Sync.run().then(() => refreshLiburOnline()).then(ch => { if (ch && $('#modal').hidden) render(); }).catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* tidak didukung */ }
   }

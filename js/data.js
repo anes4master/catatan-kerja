@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const TABLES = ['log', 'hari', 'cek', 'putaran', 'temuan', 'todo', 'master', 'catatan', 'pelaporan', 'lapor', 'fixdata'];
 
 // ---------- Master default (dari form resmi) ----------
@@ -183,7 +183,80 @@ const STATUS_HARI = {
   sakit: { label: 'Sakit', excel: 'SAKIT' },
   dl: { label: 'Dinas Luar', excel: 'DL' },
   libur: { label: 'Libur', excel: 'LIBUR' },
+  cb: { label: 'Cuti Bersama', excel: 'CB' },
 };
+
+// ---------- Hari libur nasional & cuti bersama (SKB 3 Menteri) ----------
+// Tahun lain diambil otomatis dari kalender Google "Hari Libur di Indonesia" lewat Apps Script.
+const LIBUR_SKB = {
+  2026: [
+    ['2026-01-01', 'Tahun Baru 2026 Masehi', 'libur'], ['2026-01-16', 'Isra Mikraj Nabi Muhammad SAW', 'libur'],
+    ['2026-02-16', 'Cuti Bersama Tahun Baru Imlek', 'cb'], ['2026-02-17', 'Tahun Baru Imlek 2577 Kongzili', 'libur'],
+    ['2026-03-18', 'Cuti Bersama Hari Suci Nyepi', 'cb'], ['2026-03-19', 'Hari Suci Nyepi (Tahun Baru Saka 1948)', 'libur'],
+    ['2026-03-20', 'Cuti Bersama Idulfitri 1447 H', 'cb'], ['2026-03-21', 'Idulfitri 1447 H', 'libur'], ['2026-03-22', 'Idulfitri 1447 H', 'libur'],
+    ['2026-03-23', 'Cuti Bersama Idulfitri 1447 H', 'cb'], ['2026-03-24', 'Cuti Bersama Idulfitri 1447 H', 'cb'],
+    ['2026-04-03', 'Wafat Yesus Kristus', 'libur'], ['2026-04-05', 'Kebangkitan Yesus Kristus (Paskah)', 'libur'],
+    ['2026-05-01', 'Hari Buruh Internasional', 'libur'], ['2026-05-14', 'Kenaikan Yesus Kristus', 'libur'], ['2026-05-15', 'Cuti Bersama Kenaikan Yesus Kristus', 'cb'],
+    ['2026-05-27', 'Iduladha 1447 H', 'libur'], ['2026-05-28', 'Cuti Bersama Iduladha 1447 H', 'cb'], ['2026-05-31', 'Hari Raya Waisak 2570 BE', 'libur'],
+    ['2026-06-01', 'Hari Lahir Pancasila', 'libur'], ['2026-06-16', 'Tahun Baru Islam 1448 H', 'libur'],
+    ['2026-08-17', 'Hari Kemerdekaan RI', 'libur'], ['2026-08-25', 'Maulid Nabi Muhammad SAW', 'libur'],
+    ['2026-12-24', 'Cuti Bersama Hari Natal', 'cb'], ['2026-12-25', 'Hari Raya Natal', 'libur'],
+  ],
+  2027: [
+    ['2027-01-01', 'Tahun Baru 2027 Masehi', 'libur'], ['2027-01-05', 'Isra Mikraj Nabi Muhammad SAW 1448 H', 'libur'],
+    ['2027-02-05', 'Cuti Bersama Tahun Baru Imlek', 'cb'], ['2027-02-06', 'Tahun Baru Imlek 2578 Kongzili', 'libur'],
+    ['2027-03-08', 'Hari Suci Nyepi (Tahun Baru Saka 1949)', 'libur'],
+    ['2027-03-09', 'Cuti Bersama Idulfitri 1448 H', 'cb'], ['2027-03-10', 'Idulfitri 1448 H', 'libur'], ['2027-03-11', 'Idulfitri 1448 H', 'libur'],
+    ['2027-03-12', 'Cuti Bersama Idulfitri 1448 H', 'cb'], ['2027-03-15', 'Cuti Bersama Idulfitri 1448 H', 'cb'],
+    ['2027-03-25', 'Cuti Bersama Wafat Yesus Kristus', 'cb'], ['2027-03-26', 'Wafat Yesus Kristus', 'libur'], ['2027-03-28', 'Kebangkitan Yesus Kristus (Paskah)', 'libur'],
+    ['2027-05-01', 'Hari Buruh Internasional', 'libur'], ['2027-05-06', 'Kenaikan Yesus Kristus', 'libur'],
+    ['2027-05-17', 'Iduladha 1448 H', 'libur'], ['2027-05-18', 'Cuti Bersama Iduladha 1448 H', 'cb'],
+    ['2027-05-19', 'Cuti Bersama Hari Raya Waisak', 'cb'], ['2027-05-20', 'Hari Raya Waisak 2571 BE', 'libur'],
+    ['2027-06-01', 'Hari Lahir Pancasila', 'libur'], ['2027-06-06', 'Tahun Baru Islam 1449 H', 'libur'],
+    ['2027-08-15', 'Maulid Nabi Muhammad SAW', 'libur'], ['2027-08-17', 'Hari Kemerdekaan RI', 'libur'],
+    ['2027-12-24', 'Cuti Bersama Hari Natal', 'cb'], ['2027-12-25', 'Hari Raya Natal', 'libur'], ['2027-12-26', 'Isra Mikraj Nabi Muhammad SAW 1449 H', 'libur'],
+  ],
+};
+/** Daftar libur satu tahun: SKB bawaan → dari Google Calendar → ditimpa/ditambah manual. */
+function liburTahun(y) {
+  y = String(y);
+  const map = {};
+  const base = LIBUR_SKB[y] || ((Store.meta.liburCache || {})[y] || {}).list || [];
+  const src = LIBUR_SKB[y] ? 'SKB' : 'Google';
+  base.forEach(([ds, nama, jenis]) => { if (!map[ds]) map[ds] = { ds, nama, jenis, src }; else map[ds].nama += ' · ' + nama; });
+  const cust = Store.master.liburCustom || {};
+  Object.entries(cust).forEach(([ds, c]) => {
+    if (!ds.startsWith(y + '-')) return;
+    if (c.hapus) delete map[ds]; else map[ds] = { ds, nama: c.nama, jenis: c.jenis || 'libur', src: 'Manual' };
+  });
+  return Object.values(map).sort((a, b) => a.ds.localeCompare(b.ds));
+}
+const _liburIdx = { key: '', map: {} };
+function liburInfo(ds) {
+  const key = JSON.stringify([Store.master.liburCustom || {}, Object.keys(Store.meta.liburCache || {}).map(k => Store.meta.liburCache[k].fetchedAt)]);
+  if (_liburIdx.key !== key) { _liburIdx.key = key; _liburIdx.map = {}; }
+  const y = ds.slice(0, 4);
+  if (!_liburIdx.map[y]) { const m = {}; liburTahun(y).forEach(h => { m[h.ds] = h; }); _liburIdx.map[y] = m; }
+  return _liburIdx.map[y][ds] || null;
+}
+/** Ambil libur tahun yang belum ada di data bawaan dari Google Calendar (lewat Apps Script). */
+async function refreshLiburOnline(force = false) {
+  if (!Sync.configured() || !navigator.onLine) return false;
+  const cache = { ...(Store.meta.liburCache || {}) };
+  const y0 = new Date().getFullYear();
+  let changed = false;
+  for (const y of [y0, y0 + 1]) {
+    if (LIBUR_SKB[y] && !force) continue;
+    const c = cache[y];
+    if (!force && c && Date.now() - c.fetchedAt < 14 * 864e5) continue;
+    try {
+      const j = await Sync.call({ action: 'libur', year: y });
+      if (Array.isArray(j.list)) { cache[y] = { fetchedAt: Date.now(), list: j.list }; changed = true; }
+    } catch (e) { console.warn('Libur', y, e.message); if (force) throw e; }
+  }
+  if (changed) await Store.setMeta('liburCache', cache);
+  return changed;
+}
 
 // ---------- Util tanggal ----------
 const pad = n => String(n).padStart(2, '0');
@@ -305,7 +378,7 @@ const Store = {
 function syncCtx() {
   const s = Store.settings;
   const { _dirty, ...m } = Store.master;
-  return { master: m, masterUpdatedAt: m.updatedAt || 0, unitCek: unitCekList(), fixData: fixDataList(), pembulatan: s.pembulatan, target: s.target, nama: s.nama, nip: s.nip, jabatan: s.jabatan, unitKerja: s.unitKerja };
+  return { master: m, masterUpdatedAt: m.updatedAt || 0, unitCek: unitCekList(), fixData: fixDataList(), libur: (() => { const y = new Date().getFullYear(); const o = {}; [y - 1, y, y + 1].forEach(t => liburTahun(t).forEach(h => { o[h.ds] = h.jenis; })); return o; })(), pembulatan: s.pembulatan, target: s.target, nama: s.nama, nip: s.nip, jabatan: s.jabatan, unitKerja: s.unitKerja };
 }
 const Sync = {
   timer: null, busy: false, status: 'idle', error: '', onChange: null,
@@ -442,7 +515,9 @@ function buildMatrix(ym) {
     const ds = `${ym}-${pad(d)}`;
     const dow = new Date(Y, M - 1, d).getDay();
     const h = Store.get('hari', ds);
-    days.push({ d, ds, dow, weekend: dow === 0 || dow === 6, status: h ? h.status || '' : '' });
+    const lib = liburInfo(ds);
+    const manual = h ? h.status || '' : '';
+    days.push({ d, ds, dow, weekend: dow === 0 || dow === 6, status: manual || (lib ? (lib.jenis === 'cb' ? 'cb' : 'libur') : ''), libur: lib });
   }
   const sum = {};
   const logs = Store.all('log').filter(l => l.tanggal && l.tanggal.startsWith(ym + '-'));
